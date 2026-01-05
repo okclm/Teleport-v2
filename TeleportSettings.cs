@@ -1,0 +1,73 @@
+﻿using UnityEngine;
+using ModSettings;
+using MelonLoader;
+using System.Diagnostics.Contracts;
+using System.Reflection;
+using Il2Cpp;
+using Teleport;
+//using TldSvgTeleportMod;
+using System.Runtime.CompilerServices;
+using System.Data.SqlTypes;
+using Il2CppTLD.Logging;
+
+
+//namespace TldSvgTeleportMod
+namespace Teleport
+{
+    internal class TeleportSettings : JsonModSettings
+    {     
+		// [Section("General (Version x.x - mm/dd/yyyy")]
+		//[Section("General (" + SvgTeleportMod.MOD_VERSION_NUMBER + ")")]
+		[Section("General (" + TeleportMain.MOD_VERSION_NUMBER + ")")]
+
+        [Name("Enable teleport service")]
+        [Description("Enable/Disable teleport service")]
+        public bool enableTeleport = false;
+
+        [Name("Port number")]
+        [Description("The port number used for the http://localhost:xxxx interface")]
+        [Slider(8080, 8089)]
+        public int portNumber = 8080;
+
+        [Name("Ground snapping Y offset")]
+        [Description("Y coordinate offset before attempting to raycast down to the ground.  Set to zero for no ground snapping.")]
+        [Slider(-10, 10)]
+        public int groundSnappingYoffset = 0;
+
+
+        protected override void OnChange(FieldInfo field, object oldValue, object newValue)
+        {
+        }
+
+        protected override void OnConfirm()
+        {
+            TeleportMain.LogMessage("TeleportSettings OnConfirm called.");
+            base.OnConfirm();
+
+            Settings.portNumber = portNumber;
+            Settings.enableTeleport = enableTeleport;
+            Settings.groundSnappingYoffset = groundSnappingYoffset;
+        }
+    }
+
+     internal static class Settings
+    {
+        public static TeleportSettings options;
+
+        public static int portNumber = 8080;              // This is the web service port number for the teleport service.
+        public static bool enableTeleport = false;
+        public static int groundSnappingYoffset = 0;
+
+        public static void OnLoad()
+        {
+            TeleportMain.LogMessage("Settings OnLoad called.");
+            options = new TeleportSettings();
+            options.AddToModSettings("Teleport");
+
+            // Initialize option variables
+            portNumber = options.portNumber;
+            enableTeleport = options.enableTeleport;
+            groundSnappingYoffset = options.groundSnappingYoffset;
+    }
+}
+}
