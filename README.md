@@ -25,6 +25,6 @@ The mod includes configurable options that can be adjusted through a settings me
 ### Installation
 
 <!-- >- **Install** [[ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases/tag/v2.0)] **and it's dependencies.** -->
-<!-- - **Install** [[ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases/latest)] **and it's dependencies.** -->
+- **Install** [[ModSettings](https://github.com/DigitalzombieTLD/ModSettings/releases/latest)] **and it's dependencies.**
 - **Drop the** **.dll** **file into your mods folder**.
 - **Enjoy**!
