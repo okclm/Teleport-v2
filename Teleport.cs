@@ -53,7 +53,7 @@ namespace Teleport
     //public class SvgTeleportMod : MelonMod
     public class TeleportMain : MelonMod
     {
-        public const string MOD_VERSION_NUMBER = "Version 1.0 - 12/28/2025";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 1.0 - 01/20/2026";      // The version # of the mod.
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
         {
@@ -69,7 +69,8 @@ namespace Teleport
 
         public override void OnInitializeMelon()
         {
-            LogMessage("SVG Teleport Mod initialized.");
+            LogMessage($"Mod {MOD_VERSION_NUMBER} initialized.");
+            //LogMessage("Teleport Mod initialized.");
             _cts = new CancellationTokenSource();
             Task.Run(() => StartListener(_cts.Token));
 
@@ -78,7 +79,7 @@ namespace Teleport
 
         public override void OnApplicationQuit()
         {
-            LogMessage("SVG Teleport Mod shutting down.");
+            LogMessage("Mod shutting down.");
             _cts?.Cancel();
             _listener?.Stop();
             _listener?.Close();
@@ -92,14 +93,14 @@ namespace Teleport
                 return;
             }
 
-            LogMessage("Starting SVG Teleport HTTP listener...");
+            LogMessage("Starting HTTP listener...");
             _listener = new HttpListener();
             _listener.Prefixes.Add($"http://localhost:{Settings.portNumber}/");
 
             try
             {
                 _listener.Start();
-                LogMessage($"SVG Teleport HTTP listener started on http://localhost:{Settings.portNumber}/");
+                LogMessage($"HTTP listener started on http://localhost:{Settings.portNumber}/");
             }
             catch (HttpListenerException hlex)
             {
@@ -135,7 +136,7 @@ namespace Teleport
                     _listener.Stop();
                     _listener.Close();
                 }
-                LogMessage("SVG Teleport HTTP listener stopped.");
+                LogMessage("HTTP listener stopped.");
             }
         }
 
@@ -265,11 +266,55 @@ namespace Teleport
                     yield break;
                 }
 
+                if (currentScene == "MineTransitionZone")
+                {
+                    // You can add code here to run when the MineTransitionZone scene is active
+                    LogMessage("MineTransitionZone (Cinder Hills Mine) scene seen.");
+
+                    // Let's see which "entrance" we are using to enter the mine
+                    var playerManager = GameManager.GetVpFPSPlayer();
+                    if (playerManager != null)
+                    {
+                        Vector3 playerPos = playerManager.gameObject.transform.position;
+                        LogMessage($"Player position in MineTransitionZone: ({playerPos.x:F2}, {playerPos.y:F2}, {playerPos.z:F2})");
+
+                        // distanceTransition is the closest distance to either entrance in the CH-PV transition cave
+                        float distanceTransition = Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f));
+                        if (Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f)) < distanceTransition)
+                        {
+                            distanceTransition = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));
+                        }
+
+                        // distanceAuroraMine is the distance to the Aurora Mine entrance
+                        float distanceAuroraMine = Vector3.Distance(playerPos, new Vector3(-144.39f, -80.92f, 327.06f));
+
+                        // Whichever distance is smaller indicates which entrance we are closest to and
+                        // therefore which section of the MineTransitionZone we are in.
+
+                        if (distanceTransition < distanceAuroraMine)
+                        {
+                            // We are in the CH-PV transition cave section
+                            LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section.");
+                            currentScene = "MineTransitionZone_CHtoPV";
+                        } 
+                        else
+                        {   // We are in the Aurora Mine entrance section
+                            LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section.");
+                            currentScene = "MineTransitionZone_AuroraMine";
+                        }
+                    }
+                    else
+                    {
+                        LogMessage("Unable to determine player position.  GameManager.GetPlayerManagerComponent() not available on MineTransitionZone initialization.");
+                    }
+
+                }
+
                 // Return current scene and difficulty as JSON
                 var status = new
                 {
                     sceneName = currentScene,
-                    experienceMode = GetCurrentDifficulty()
+                    experienceMode = GetCurrentExperienceMode()
                 };
                 string json = System.Text.Json.JsonSerializer.Serialize(status);
                 LogMessage($"Report current scene and experience mode (JSON): {json}");
@@ -287,7 +332,7 @@ namespace Teleport
             }
         }
 
-        private string GetCurrentDifficulty()
+        private string GetCurrentExperienceMode()
         {
             try
             {
@@ -335,7 +380,7 @@ namespace Teleport
             }
             catch (System.Exception ex)
             {
-                MelonLogger.Error($"Error getting difficulty: {ex.Message}");
+                MelonLogger.Error($"Error getting experience mode: {ex.Message}");
                 return "Error";
             }
         }
@@ -358,5 +403,5 @@ namespace Teleport
             response.ContentLength64 = buffer.Length;
             response.OutputStream.Write(buffer, 0, buffer.Length);
         }
-    }
-}
+    } // class TeleportMain
+} // namespace Teleport
