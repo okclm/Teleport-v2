@@ -42,25 +42,26 @@
 
   <PropertyGroup>
     <!-- <TargetFramework>net6.0</TargetFramework> -->
-    <RootNamespace>Teleport_Websockets</RootNamespace>
+    <RootNamespace>Teleport</RootNamespace>
     <!-- <ImplicitUsings>enable</ImplicitUsings> -->
     <!-- <Nullable>enable</Nullable> -->
   </PropertyGroup>
 
 
     <!--This tells the compiler where to look for assemblies. Don't change it.-->
-    <PropertyGroup>
-        <MelonLoaderPath>$(TheLongDarkPath)/MelonLoader/net6</MelonLoaderPath>
-        <ManagedPath>$(TheLongDarkPath)/MelonLoader/Managed</ManagedPath>
-        <Il2CppPath>$(TheLongDarkPath)/MelonLoader/Il2CppAssemblies</Il2CppPath>
-        <ModsPath>$(TheLongDarkPath)/Mods</ModsPath>
-        <AssemblySearchPaths>$(AssemblySearchPaths);$(MelonLoaderPath);$(ManagedPath);$(Il2CppPath);$(ModsPath);</AssemblySearchPaths>
-        <RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
-        <RunAnalyzersDuringLiveAnalysis>false</RunAnalyzersDuringLiveAnalysis>
-        <OutputType>Library</OutputType>
-    </PropertyGroup>
+	<PropertyGroup>
+		<MelonLoaderPath>$(TheLongDarkPath)/MelonLoader/net6</MelonLoaderPath>
+		<ManagedPath>$(TheLongDarkPath)/MelonLoader/Managed</ManagedPath>
+		<Il2CppPath>$(TheLongDarkPath)/MelonLoader/Il2CppAssemblies</Il2CppPath>
+		<ModsPath>$(TheLongDarkPath)/Mods</ModsPath>
+		<AssemblySearchPaths>$(AssemblySearchPaths);$(MelonLoaderPath);$(ManagedPath);$(Il2CppPath);$(ModsPath);</AssemblySearchPaths>
+		<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
+		<RunAnalyzersDuringLiveAnalysis>false</RunAnalyzersDuringLiveAnalysis>
+		<OutputType>Library</OutputType>
+		<BaseOutputPath>D:\Users\okclm\Documents\My Coding\The Long Dark\Mods\Teleport\bin</BaseOutputPath>
+	</PropertyGroup>
 
-    <!--This tells the compiler to not include referenced assemblies in the output folder.-->
+	<!--This tells the compiler to not include referenced assemblies in the output folder.-->
     <ItemDefinitionGroup>
         <Reference>
             <Private>False</Private>

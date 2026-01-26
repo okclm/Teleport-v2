@@ -16,44 +16,11 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-/*
-curl -d "scene=MiningRegionMine&x=10.14&y=1.31&z=241.86" http://localhost:8080/teleport
-http://localhost:8080/teleport?scene=MiningRegionMine&x=10.14&y=1.31&z=241.86
-
-SVG OnClick code:
-
- var desc = this.getElementsByTagName('desc')[0].textContent.trim();
- var parts = desc.split(' ');
- var scene = parts[0].split('=')[1];
- var x = parts[1].split('=')[1];
- var y = parts[2].split('=')[1];
- var z = parts[3].split('=')[1];
-
- alert('desc=' + desc);
- alert('parts=' + parts);
- alert('parts[0]=' + parts[0]);
- alert(`Teleporting to scene=${scene}, x=${x}, y=${y}, z=${z}`);
-
- fetch(`http://localhost:8080/teleport?scene=${scene}&x=${x}&y=${y}&z=${z}`)
-     .then(response => {
-         if (!response.ok)
-         {
-             return response.text().then(text => { throw new Error(text); });
-         }
-         return response.text();
-     })
-     .then(text => alert('Success: ' + text))
-     .catch(err => alert('Teleport failed: ' + err.message));
-
-*/
-
-//namespace TldSvgTeleportMod
 namespace Teleport
 {
-    //public class SvgTeleportMod : MelonMod
     public class TeleportMain : MelonMod
     {
-        public const string MOD_VERSION_NUMBER = "Version 1.0 - 01/20/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 1.0 - 01/26/2026";      // The version # of the mod.
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
         {
