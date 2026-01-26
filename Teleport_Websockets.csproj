@@ -42,7 +42,7 @@
 
   <PropertyGroup>
     <!-- <TargetFramework>net6.0</TargetFramework> -->
-    <RootNamespace>Teleport</RootNamespace>
+    <RootNamespace>Teleport_Websockets</RootNamespace>
     <!-- <ImplicitUsings>enable</ImplicitUsings> -->
     <!-- <Nullable>enable</Nullable> -->
   </PropertyGroup>
