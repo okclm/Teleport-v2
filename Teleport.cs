@@ -69,7 +69,7 @@ namespace Teleport
 
         public override void OnInitializeMelon()
         {
-            LogMessage($"Mod {MOD_VERSION_NUMBER} initialized.");
+            LogMessage($"Mod {MOD_VERSION_NUMBER} HTTP initialized.");
             //LogMessage("Teleport Mod initialized.");
             _cts = new CancellationTokenSource();
             Task.Run(() => StartListener(_cts.Token));

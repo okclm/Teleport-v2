@@ -67,6 +67,9 @@
         </Reference>
     </ItemDefinitionGroup>
     <ItemGroup>
+      <Compile Remove="MapGenerator.cs" />
+    </ItemGroup>
+    <ItemGroup>
       <None Remove="Teleport.cs.old" />
       <None Remove="Weather notes.txt" />
     </ItemGroup>
