@@ -255,6 +255,8 @@ namespace Teleport
                     yield break;
                 }
 
+                // We have some special handling for the MineTransitionZone scene, which contains two distinct sections that we want
+                // to be able to identify separately.
                 if (currentScene == "MineTransitionZone")
                 {
                     // You can add code here to run when the MineTransitionZone scene is active
@@ -267,12 +269,39 @@ namespace Teleport
                         Vector3 playerPos = playerManager.gameObject.transform.position;
                         LogMessage($"Player position in MineTransitionZone: ({playerPos.x:F2}, {playerPos.y:F2}, {playerPos.z:F2})");
 
-                        // distanceTransition is the closest distance to either entrance in the CH-PV transition cave
-                        float distanceTransition = Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f));
-                        if (Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f)) < distanceTransition)
+                        // ToDo: We have a bug where if we are in the Southern most portion of the Aurora Mine section of the MineTransitionZone, we are closer to the
+                        // CH-PV transition cave entrance than the Aurora Mine entrance, so we are incorrectly identifying that we are in the CH-PV transition cave section.
+                        // We need to add some additional logic to correctly identify which section we are in when we are in that area.
+                        // Let's ignore the CH entrance for now and just use the PV entrance as the reference point for the CH-PV transition cave, since the PV entrance
+                        // is deeper in the CH-PV transition cave and should be closer to most of the area of the CH-PV transition cave than the CH entrance is.
+
+
+                        // Bad hack idea... it appears that if the Y coordinate is greater than 80, you are in the Aurora Mine section,
+                        // and if it is less than 80, you are in the CH-PV transition cave section.
+                        // This isn't perfect but it might be good enough to fix the bug where the Southern most portion of the Aurora Mine section is incorrectly identified as being in the CH-PV transition cave section.
+
+                        if (playerPos.z > 80)
                         {
-                            distanceTransition = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));
+                            LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section (identified by Z coordinate).");
+                            currentScene = "MineTransitionZone_AuroraMine";
                         }
+                        else
+                        {
+                            LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section (identified by Z coordinate).");
+                            currentScene = "MineTransitionZone_CHtoPV";
+                        }
+
+                        // distanceTransitionCHtoPV is the closest distance to either entrance in the CH-PV transition cave
+                        //float distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f));   // Distance to CH exit in the CH-PV transition cave
+                        float distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));   // Distance to PV exit in the CH-PV transition cave
+
+                        // Is the CH exit closer than the PV exit?  We check both and take the smaller distance to account
+                        // for the fact that the player could be in either section of the CH-PV transition cave, which has two entrances/exits.
+                        // Let's ignore the CH exit for now.
+                        //if (Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f)) < distanceTransitionCHtoPV)   // Distance to CH exit in the CH-PV transition cave
+                        //{
+                        //    distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));
+                        //}
 
                         // distanceAuroraMine is the distance to the Aurora Mine entrance
                         float distanceAuroraMine = Vector3.Distance(playerPos, new Vector3(-144.39f, -80.92f, 327.06f));
@@ -280,24 +309,25 @@ namespace Teleport
                         // Whichever distance is smaller indicates which entrance we are closest to and
                         // therefore which section of the MineTransitionZone we are in.
 
-                        if (distanceTransition < distanceAuroraMine)
-                        {
-                            // We are in the CH-PV transition cave section
-                            LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section.");
-                            currentScene = "MineTransitionZone_CHtoPV";
-                        } 
-                        else
-                        {   // We are in the Aurora Mine entrance section
-                            LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section.");
-                            currentScene = "MineTransitionZone_AuroraMine";
-                        }
+                        LogMessage($"Distance to CH-PV transition cave: {distanceTransitionCHtoPV:F2}, distance to Aurora Mine entrance: {distanceAuroraMine:F2}");
+                        //if (distanceTransitionCHtoPV < distanceAuroraMine)
+                        //{
+                        //    // We are in the CH-PV transition cave section
+                        //    LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section.");
+                        //    currentScene = "MineTransitionZone_CHtoPV";
+                        //} 
+                        //else
+                        //{   // We are in the Aurora Mine entrance section
+                        //    LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section.");
+                        //    currentScene = "MineTransitionZone_AuroraMine";
+                        //}
                     }
                     else
                     {
                         LogMessage("Unable to determine player position.  GameManager.GetPlayerManagerComponent() not available on MineTransitionZone initialization.");
+                        currentScene = "MineTransitionZone";
                     }
-
-                }
+                }   // End of special handling for MineTransitionZone scene
 
                 // Return current scene and difficulty as JSON
                 var status = new
