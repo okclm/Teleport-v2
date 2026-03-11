@@ -24,16 +24,25 @@ namespace Teleport
         [Description("Enable/Disable teleport service")]
         public bool enableTeleport = false;
 
-        [Name("Port number")]
-        [Description("The port number used for the http://localhost:xxxx interface")]
-        [Slider(8080, 8089)]
-        public int portNumber = 8080;
-
         [Name("Ground snapping Y offset")]
         [Description("Y coordinate offset before attempting to raycast down to the ground.  Set to zero for no ground snapping.")]
         [Slider(-10, 10)]
         public int groundSnappingYoffset = 0;
 
+        [Name("Port number")]
+        [Description("The port number used for the http://localhost:xxxx interface")]
+        [Slider(8080, 8089)]
+        public int portNumber = 8080;
+
+        [Name("Point-Of-Interest Map Symbol Radius")]
+        [Description("The circle radius in pixels of the POI symbol shown on the current scene map.")]
+        [Slider(10, 100)]
+        public int poiRadius = 25;
+
+        [Name("Map Refresh Time")]
+        [Description("The number of seconds between map refreshes.")]
+        [Slider(10, 300)]
+        public int mapRefreshSeconds = 30;
 
         protected override void OnChange(FieldInfo field, object oldValue, object newValue)
         {
@@ -47,6 +56,8 @@ namespace Teleport
             Settings.portNumber = portNumber;
             Settings.enableTeleport = enableTeleport;
             Settings.groundSnappingYoffset = groundSnappingYoffset;
+            Settings.poiRadius = poiRadius;
+            Settings.mapRefreshSeconds = mapRefreshSeconds;
         }
     }
 
@@ -57,6 +68,8 @@ namespace Teleport
         public static int portNumber = 8080;              // This is the web service port number for the teleport service.
         public static bool enableTeleport = false;
         public static int groundSnappingYoffset = 0;
+        public static int poiRadius = 25;
+        public static int mapRefreshSeconds = 30;
 
         public static void OnLoad()
         {
@@ -68,6 +81,8 @@ namespace Teleport
             portNumber = options.portNumber;
             enableTeleport = options.enableTeleport;
             groundSnappingYoffset = options.groundSnappingYoffset;
+            poiRadius = options.poiRadius;
+            mapRefreshSeconds = options.mapRefreshSeconds;
     }
 }
 }

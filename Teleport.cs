@@ -20,7 +20,7 @@ namespace Teleport
 {
     public class TeleportMain : MelonMod
     {
-        public const string MOD_VERSION_NUMBER = "Version 1.0 - 01/26/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 1.0 - 03/11/2026";      // The version # of the mod.
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
         {
@@ -154,6 +154,11 @@ namespace Teleport
             {
                     // Queue the actual current_scene to main thread
                     MelonCoroutines.Start(PerformCurrentSceneCoroutine(context.Response));
+
+            } else if (request.Url.AbsolutePath.Equals("/getconfig", StringComparison.OrdinalIgnoreCase))
+            {
+                    // Queue the actual getconfig to main thread
+                    MelonCoroutines.Start(PerformGetConfigCoroutine(context.Response));
             } else {
                 LogMessage($"Undefined request: {request.Url}");
                 SendTextResponse(response, $"Undefined request: {request.Url}", 400);
@@ -167,6 +172,22 @@ namespace Teleport
             try
             {
                 string currentScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+
+                // The requested scene could be a synthetic name defined by the client that maps to one or more actual game scenes.
+                // For example, the client could request "MineTransitionZone_CHtoPV" which would be our synthetic name for the section of the MineTransitionZone scene
+                // that is closest to the Cinder Hills entrance and contains the CH->PV transition cave.
+                // Or the client could request "MineTransitionZone_AuroraMine" which would be our synthetic name for the section of the MineTransitionZone scene
+                // that is closest to the Aurora Mine entrance.
+                // In these cases, we want to allow the teleport if the player is in the correct section of the MineTransitionZone scene, even though the
+                // actual Unity scene name is just "MineTransitionZone".  So we will check if the requestedScene starts with "MineTransitionZone_" and if so,
+                // we will allow it as long as the currentScene is "MineTransitionZone", regardless of which section of the MineTransitionZone we are in.
+
+                if(requestedScene.StartsWith("MineTransitionZone_", StringComparison.OrdinalIgnoreCase))
+                {
+                    // Change the sythetic requestedScene to just "MineTransitionZone" for the scene name check, since both of our
+                    // synthetic MineTransitionZone sections map to the same actual Unity scene name "MineTransitionZone"
+                    requestedScene = "MineTransitionZone";
+                }
 
                 if (!currentScene.Equals(requestedScene, StringComparison.OrdinalIgnoreCase))
                 {
@@ -297,7 +318,7 @@ namespace Teleport
             {
                 response.Close();
             }
-        }
+        }   // PerformCurrentSceneCoroutine
 
         private string GetCurrentExperienceMode()
         {
@@ -350,7 +371,59 @@ namespace Teleport
                 MelonLogger.Error($"Error getting experience mode: {ex.Message}");
                 return "Error";
             }
-        }
+        }   // GetCurrentExperienceMode
+
+        // Runs on MAIN THREAD - safe for all Unity calls
+        // the "getconfig" request returns the current mod configuration values to the client.
+        // An example use is to get the POI symbol radius for map rendering.
+        private IEnumerator PerformGetConfigCoroutine(HttpListenerResponse response)
+        {
+            /*
+             *          Settings.portNumber = portNumber;
+                        Settings.enableTeleport = enableTeleport;
+                        Settings.groundSnappingYoffset = groundSnappingYoffset;
+                        Settings.poiRadius = poiRadius;
+                        Settings.mapRefreshSeconds = mapRefreshSeconds;
+             */
+            try
+            {
+                string? str_portNumber = Settings.portNumber.ToString();
+                string? str_enableTeleport = Settings.enableTeleport.ToString();
+                string? str_groundSnappingYoffset = Settings.groundSnappingYoffset.ToString();
+                string? str_poiRadius = Settings.poiRadius.ToString();
+                string? str_mapRefreshSeconds = Settings.mapRefreshSeconds.ToString();
+
+                if (str_poiRadius == null)
+                {
+                    string errorMsg = $"Unable to determine current mod configuration.";
+                    LogMessage(errorMsg);
+                    SendTextResponse(response, errorMsg, 404);
+                    yield break;
+                }
+
+                // Return current scene and difficulty as JSON
+                var status = new
+                {
+                    portNumber = str_portNumber,
+                    enableTeleport = str_enableTeleport,
+                    groundSnappingYoffset = str_groundSnappingYoffset,
+                    poiRadius = str_poiRadius,
+                    mapRefreshSeconds = str_mapRefreshSeconds
+                };
+                string json = System.Text.Json.JsonSerializer.Serialize(status);
+                LogMessage($"Report current mod configuration (JSON): {json}");
+                SendJson(response, 200, json);
+            }
+            catch (Exception ex)
+            {
+                LogMessage("Report current mod configuration failed: " + ex.Message);
+                SendTextResponse(response, "Internal error during determine current mod configuration.", 500);
+            }
+            finally
+            {
+                response.Close();
+            }
+        }   // PerformGetConfigCoroutine
 
         private void SendTextResponse(HttpListenerResponse response, string message, int statusCode)
         {
