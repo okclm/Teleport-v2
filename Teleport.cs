@@ -186,6 +186,7 @@ namespace Teleport
                 {
                     // Change the sythetic requestedScene to just "MineTransitionZone" for the scene name check, since both of our
                     // synthetic MineTransitionZone sections map to the same actual Unity scene name "MineTransitionZone"
+                    LogMessage($"Requested scene '{requestedScene}' is a synthetic (MineTransitionZone_)'. Mapping name to 'MineTransitionZone'.");
                     requestedScene = "MineTransitionZone";
                 }
 
@@ -224,12 +225,12 @@ namespace Teleport
                 // Old (crashes in IL2CPP sometimes):
                 string successMsg = $"Teleported in {currentScene} to ({targetPos.x:F2}, {targetPos.y:F2}, {targetPos.z:F2})";
 
-                //LogMessage(successMsg);
+                LogMessage(successMsg);
                 SendTextResponse(response, successMsg, 200);
             }
             catch (Exception ex)
             {
-                //LogMessage("Teleport failed: " + ex.Message);
+                LogMessage("Teleport failed: " + ex.Message);
                 SendTextResponse(response, "Internal error during teleport.", 500);
             }
             finally
