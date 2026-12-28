@@ -20,7 +20,13 @@ namespace Teleport
 {
     public class TeleportMain : MelonMod
     {
-        public const string MOD_VERSION_NUMBER = "Version 1.0 - 03/11/2026";      // The version # of the mod.
+        //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
+
+#if DEBUG
+        public const string MOD_VERSION_NUMBER = "Version 1.0 - 04/14/2026 (DEBUG)";      // The version # of the mod.
+#else
+        public const string MOD_VERSION_NUMBER = "Version 1.0 - 04/14/2026";      // The version # of the mod.
+#endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
         {
