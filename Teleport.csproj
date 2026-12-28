@@ -42,7 +42,9 @@
 
   <PropertyGroup>
     <!-- <TargetFramework>net6.0</TargetFramework> -->
-    <RootNamespace>Teleport</RootNamespace>
+    <!-- v2: distinct assembly/namespace so this mod can coexist with v1 (Teleport.dll) in the game's Mods folder -->
+    <AssemblyName>TeleportV2</AssemblyName>
+    <RootNamespace>TeleportV2</RootNamespace>
     <!-- <ImplicitUsings>enable</ImplicitUsings> -->
     <!-- <Nullable>enable</Nullable> -->
   </PropertyGroup>
@@ -58,7 +60,9 @@
 		<RunAnalyzersDuringBuild>false</RunAnalyzersDuringBuild>
 		<RunAnalyzersDuringLiveAnalysis>false</RunAnalyzersDuringLiveAnalysis>
 		<OutputType>Library</OutputType>
-		<BaseOutputPath>D:\Users\okclm\Documents\My Coding\The Long Dark\Mods\Teleport\bin</BaseOutputPath>
+		<!-- v2: was an absolute path into the v1 project's tree (...\Mods\Teleport\bin), so building
+		     v2 wrote into v1's folder. Relative keeps v2's builds inside this copy. -->
+		<BaseOutputPath>bin\</BaseOutputPath>
 	</PropertyGroup>
 
 	<!--This tells the compiler to not include referenced assemblies in the output folder.-->

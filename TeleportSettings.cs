@@ -4,7 +4,6 @@ using MelonLoader;
 using System.Diagnostics.Contracts;
 using System.Reflection;
 using Il2Cpp;
-using Teleport;
 //using TldSvgTeleportMod;
 using System.Runtime.CompilerServices;
 using System.Data.SqlTypes;
@@ -12,7 +11,7 @@ using Il2CppTLD.Logging;
 
 
 //namespace TldSvgTeleportMod
-namespace Teleport
+namespace TeleportV2
 {
     internal class TeleportSettings : JsonModSettings
     {     
@@ -58,6 +57,9 @@ namespace Teleport
             Settings.groundSnappingYoffset = groundSnappingYoffset;
             Settings.poiRadius = poiRadius;
             Settings.mapRefreshSeconds = mapRefreshSeconds;
+
+            // v2: let the mod rebind the listener if the port changed (no-op otherwise).
+            TeleportMain.NotifySettingsChanged();
         }
     }
 
@@ -75,7 +77,8 @@ namespace Teleport
         {
             TeleportMain.LogMessage("Settings OnLoad called.");
             options = new TeleportSettings();
-            options.AddToModSettings("Teleport");
+            // v2: distinct label so v1 and v2 menus (and settings files) don't collide in-game.
+            options.AddToModSettings("Teleport v2");
 
             // Initialize option variables
             portNumber = options.portNumber;

@@ -16,7 +16,18 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
 
 ## Changelog
 
-- *(no v2 changes yet — the Priority 0 baseline bump is the first pending change)*
+- **v2.0.0** — Baseline + first bug fixes (Priority 0 + Priority 1). Coexistence:
+  assembly/namespace renamed to `TeleportV2`, MelonInfo name + settings menu label
+  "Teleport v2" (fresh settings on first run), `MOD_VERSION_NUMBER` → "Version 2.0 -
+  12/28/2026", `BaseOutputPath` → this copy's own `bin\`. Bugs fixed: teleport
+  preserves the player's facing (was `Quaternion.identity`); settings load before the
+  listener starts (port race); `/getconfig` reports the actual listening port; the
+  `enableTeleport` gate blocks only `/teleport` (the map loads while teleport is off);
+  `ProcessRequest` always completes the response (a hung response stalls the client's
+  fetch forever). Also: a failed `Settings.OnLoad()` degrades to defaults instead of
+  killing startup; the gate reads the synced static (gate and `/getconfig` can never
+  disagree); confirming the port setting rebinds the listener (and re-tries after a
+  failed bind). Not build-tested here — verify in-game.
 
 ## Decisions (deliberated, not planned)
 
@@ -36,53 +47,68 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
 
 ## Priority 0 — v2 coexistence baseline (prerequisites)
 
-- [ ] **Rename the mod so v1 and v2 can coexist in the game's Mods folder.** Both copies
-  currently build `Teleport.dll` with type `Teleport.TeleportMain` — MelonLoader cannot
-  load two mods with the same assembly/type names. Proposal: assembly + `RootNamespace`
-  → `TeleportV2` (class names unchanged; the full type name becomes unique), settings
-  menu label → "Teleport v2". Note: renaming means v2 starts with **fresh settings**
-  (separate JsonModSettings file) — teleport must be re-enabled in the v2 menu after
-  first install.
-- [ ] **Bump `MOD_VERSION_NUMBER`** (Teleport.cs:25–29) to a v2 string, e.g.
+- [x] **Rename the mod so v1 and v2 can coexist in the game's Mods folder.** *(done —
+  assembly + `RootNamespace` + both files' namespaces → `TeleportV2`, class names
+  unchanged; MelonInfo name, `AddToModSettings` label and menu section → "Teleport v2";
+  `AssemblyVersion`/`FileVersion` → 2.0.0.)* Both copies used to build `Teleport.dll`
+  with type `Teleport.TeleportMain` — MelonLoader cannot load two mods with the same
+  assembly/type names. Note: renaming means v2 starts with **fresh settings** (separate
+  JsonModSettings file) — teleport must be re-enabled in the v2 menu after first install.
+- [x] **Bump `MOD_VERSION_NUMBER`** *(done — new v2 string in both DEBUG and release
+  configs, matching the codebase's date format)* to a v2 string, e.g.
   "Version 2.0 – 12/28/2026", mirroring the client's 2.0.0 baseline bump.
-- [ ] **Fix `BaseOutputPath`** (Teleport.csproj:61) — it currently points into the **v1**
-  project's tree (`...\Mods\Teleport\bin`). Point it at this copy's own `bin\` (or make
-  it relative) so building v2 never writes into v1's folder.
+- [x] **Fix `BaseOutputPath`** — *(done: now relative `bin\`, i.e. this copy's own bin
+  folder)* it pointed into the **v1** project's tree
+  (`...\Mods\Teleport\bin`); building v2 no longer writes into v1's folder.
 - [ ] Decide the v2 DLL build/deploy flow (manual copy to `Mods\`? post-build event?) —
   with the rename above, it can no longer overwrite the v1 DLL.
 
 ## Priority 1 — Bugs that affect behaviour
 
-- [ ] **Teleport snaps the player's facing to identity** (Teleport.cs:223–229):
-  `currentRotation = Quaternion.identity` is passed to `TeleportPlayer`, so every
-  teleport resets where the player faces — despite the README promising "preserving
-  player rotation value". The adjacent comment "Old (crashes in IL2CPP sometimes)"
-  (line 231) suggests an earlier attempt to read/preserve the real rotation was
-  abandoned; investigate what crashed and re-add rotation preservation safely.
-- [ ] **Startup race: listener can bind the wrong port** (Teleport.cs:47–50 vs :71).
-  `OnInitializeMelon()` queues `Task.Run(StartListener)` *before* `Settings.OnLoad()`
-  runs, but `StartListener` reads `Settings.portNumber` (static, default 8080). If the
-  pool thread wins the race, a mod configured for e.g. 8085 binds 8080 anyway. Fix:
-  call `Settings.OnLoad()` before `Task.Run(...)`.
-- [ ] **`/getconfig` reports the configured port, not the actual listening port — and
-  port changes never rebind.** The listener prefix is set once at startup
-  (Teleport.cs:71); changing the port in the in-game menu updates the static that
-  `/getconfig` reports (TeleportSettings.cs:56 → Teleport.cs:427) while the server keeps
-  serving the old port. Client v2.0.4 now *follows* `portNumber`, so after an in-game
-  port change (or the race above) the client switches to a dead port and loses
-  connectivity until a page reload. Fix: report the actual bound port (from
-  `_listener.Prefixes`) and/or rebind the listener when the port setting changes.
-- [ ] **`enableTeleport` gate blocks read-only endpoints** (Teleport.cs:124–131): with
-  teleport disabled, `/scene` and `/getconfig` also return 503, so the map client cannot
-  load at all ("Cannot connect to game"). *Design decision needed:* gate only
-  `/teleport` and let read-only endpoints through, with the client disabling POI clicks
-  (mirrors the client task list's "enableTeleport logged but unused" item).
-- [ ] **Requests arriving before `Settings.OnLoad()` completes hang the client**
-  (Teleport.cs:125 reads `Settings.options`, null until OnLoad runs): the NRE is thrown
-  inside an unobserved `Task.Run`, no response is ever written or closed, and the
-  browser's `fetch` (no default timeout) hangs. Fix: try/catch around the whole
-  `ProcessRequest` body that always closes the response. The OnLoad-ordering fix above
-  shrinks the window but doesn't eliminate it.
+- [x] **Teleport snaps the player's facing to identity** *(done — teleport now reads
+  `playerManager.transform.rotation` inside a try/catch; if the read throws (the old
+  code's "crashes in IL2CPP sometimes" fear), it falls back to identity — the old
+  behaviour — instead of failing the teleport. The orphaned "Old (crashes...)" comment
+  was removed. After testing, check the MelonLoader log for "Could not read player
+  rotation" — if it never appears, the read is safe; if it does, we know exactly what
+  to avoid.)* Baseline: `currentRotation = Quaternion.identity` was passed to
+  `TeleportPlayer`, so every teleport reset where the player faces — despite the README
+  promising "preserving player rotation value".
+- [x] **Startup race: listener can bind the wrong port** *(done — `Settings.OnLoad()`
+  now runs **before** `Task.Run(StartListener)`, inside a try/catch: if settings fail
+  to load, the listener still starts on the defaults (8080, teleport off) instead of
+  not serving at all; the cancellation token is captured in a local so a settings
+  restart can never hand the old task the new token.)* Baseline: `OnInitializeMelon()`
+  queued `Task.Run(StartListener)` *before* `Settings.OnLoad()` ran, but `StartListener`
+  reads `Settings.portNumber` (static, default 8080) — a mod configured for e.g. 8085
+  could bind 8080 anyway.
+- [x] **`/getconfig` reports the configured port, not the actual listening port — and
+  port changes never rebind** *(done — `/getconfig` now reports `_boundPort`, the port
+  the live listener actually serves (falling back to the configured value only if the
+  listener isn't up yet), and confirming the settings menu rebinds the listener when
+  the port changed: `NotifySettingsChanged` → `HandlePortChange`, which explicitly
+  releases the old listener so the port is freed before the new one binds. This also
+  gives a re-attempt path after a failed initial bind.)* Baseline: the listener prefix
+  was set once at startup; changing the port in the in-game menu updated the static
+  that `/getconfig` reports while the server kept serving the old port — and client
+  v2.0.4 *follows* `portNumber`, so it would switch to a dead port until a page reload.
+- [x] **`enableTeleport` gate blocks read-only endpoints** *(done — the gate moved into
+  the `/teleport` branch only; `/scene` and `/getconfig` work while teleport is off, so
+  the map client loads and can disable POI clicks from the `enableTeleport` value it
+  already fetches. It reads the synced static `Settings.enableTeleport` — the same
+  value `/getconfig` reports — so gate and report can never disagree, with no
+  null-reference risk before `Settings.OnLoad()` has run. Implemented per the
+  recommended policy; trivially reversible.)* Baseline: with teleport disabled, `/scene`
+  and `/getconfig` also returned 503, so the map client could not load at all
+  ("Cannot connect to game").
+- [x] **Requests arriving before `Settings.OnLoad()` completes hang the client**
+  *(done — a `SafeProcessRequest` wrapper around every request guarantees the response
+  is always answered and closed (escaping exception → 500 → close), and the gate no
+  longer touches `Settings.options` at all.)* Baseline: the gate read
+  `Settings.options` (null until OnLoad ran); the NRE was thrown inside an unobserved
+  `Task.Run`, no response was ever written or closed, and the browser's `fetch` (no
+  default timeout) hung. The OnLoad-ordering fix above shrinks that window; the wrapper
+  closes it for good.
 
 ## Priority 2 — Robustness / API contract
 
@@ -92,14 +118,18 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
   `enableTeleport` boolean is what the client needs to disable POI clicks when teleport
   is off (note: the string `"False"` is *truthy* in JS). Coordinated change with the
   client; old clients keep working via coercion.
-- [ ] **Single source of truth for settings** — the gate reads `Settings.options.enableTeleport`
-  (live instance, Teleport.cs:125) while `/getconfig` reports the static copy, synced
-  only on `OnLoad`/`OnConfirm` (TeleportSettings.cs:51–61); `OnChange` is empty. Sync
-  the statics in `OnChange` (or read the instance everywhere) so gate and report can't
-  briefly disagree.
+- [x] **Single source of truth for settings** — *(resolved by the Priority 1 gate
+  change: every consumer — the gate, teleport, `/getconfig` — now reads the synced
+  statics, so gate and report can't disagree. `OnChange` stays empty by design: menu
+  edits take effect on Confirm, which is when the statics sync and the listener
+  rebinds.)* Baseline: the gate read the live instance `Settings.options.enableTeleport`
+  while `/getconfig` reported the static copy, synced only on `OnLoad`/`OnConfirm`.
 - [ ] **Listener failure is terminal** (Teleport.cs:78–87): a port conflict (two mod
   copies, another app) logs and gives up — the client then sees connection-refused until
   the game restarts. Add a retry with backoff, or at least a re-attempt path.
+  *(Partial in v2.0.0: confirming the settings menu re-attempts the bind even when the
+  listener is dead — `HandlePortChange` restarts unconditionally on mismatch — but
+  there's still no automatic retry/backoff.)*
 - [ ] **`experienceMode` "Error" fallback** (Teleport.cs:406–410): on exception the mod
   returns the string `"Error"`; the client treats it as a difficulty change and reloads
   once (self-stabilising, but noisy). Consider a distinct retryable signal instead.
@@ -113,8 +143,8 @@ the current scene map.
   Teleport.cs:275) and facing (yaw in degrees from `transform.rotation`), plus the scene
   name. Phase 1: `GET /position` REST endpoint (client polls ~1 Hz while the map page is
   open). Phase 2: push at 1–2 Hz over SSE when that lands (client change: event source
-  only). Prerequisite: the facing-preservation bug (Priority 1) should be fixed first,
-  or the arrow snaps on every teleport.
+  only). Prerequisite satisfied: the facing-preservation bug (Priority 1) is fixed in
+  v2.0.0, so the arrow won't snap on every teleport.
 - [ ] **Open question — map north alignment:** the arrow's on-map rotation depends on how
   each map image is oriented relative to world axes. Options: derive it from the
   per-region affine transforms (`affine/*_affine.json` in the client repo, cf.

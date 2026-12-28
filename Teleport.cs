@@ -16,16 +16,16 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace Teleport
+namespace TeleportV2
 {
     public class TeleportMain : MelonMod
     {
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 1.0 - 04/14/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.0 - 12/28/2026 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 1.0 - 04/14/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.0 - 12/28/2026";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -39,15 +39,33 @@ namespace Teleport
 
         private HttpListener _listener;
         private CancellationTokenSource _cts;
+        private int _boundPort = 0;               // The port the listener is ACTUALLY serving (0 = not listening).
+        private static TeleportMain? _instance;   // Set in OnInitializeMelon so the settings menu can restart the listener.
 
         public override void OnInitializeMelon()
         {
             LogMessage($"Mod {MOD_VERSION_NUMBER} HTTP initialized.");
             //LogMessage("Teleport Mod initialized.");
-            _cts = new CancellationTokenSource();
-            Task.Run(() => StartListener(_cts.Token));
 
-            Teleport.Settings.OnLoad();
+            _instance = this;
+
+            // v2: load settings BEFORE queueing the listener. StartListener reads Settings.portNumber,
+            // and the old order (Task.Run first) meant the listener could bind the default 8080
+            // before the configured port was copied into the statics (startup race).
+            try
+            {
+                Settings.OnLoad();
+            }
+            catch (Exception ex)
+            {
+                // Settings failed to load (corrupt JSON, menu registration problem): serve on the
+                // defaults (port 8080, teleport disabled) rather than not serving at all.
+                LogMessage("Settings.OnLoad() failed; starting listener with default settings: " + ex.Message);
+            }
+
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;   // Capture now: the lambda must use THIS cts even if settings trigger another restart.
+            Task.Run(() => StartListener(token));
         }
 
         public override void OnApplicationQuit()
@@ -58,22 +76,63 @@ namespace Teleport
             _listener?.Close();
         }
 
-        private async Task StartListener(CancellationToken token)
+        // Called by TeleportSettings.OnConfirm after the static settings have been synced.
+        public static void NotifySettingsChanged()
         {
-            if (_listener != null && _listener.IsListening)
+            _instance?.HandlePortChange();
+        }
+
+        // v2: the listener binds its port once at startup; without this, an in-game port change
+        // leaves /getconfig reporting the new port while the server still serves the old one
+        // (client v2.0.4 follows the reported port, so it would switch to a dead port).
+        private void HandlePortChange()
+        {
+            if (_listener != null && _listener.IsListening && Settings.portNumber == _boundPort)
             {
-                LogMessage("HTTP listener is already running.");
-                return;
+                return; // Port unchanged and listener healthy - nothing to do.
             }
 
+            LogMessage($"Port setting is now {Settings.portNumber}; restarting the HTTP listener.");
+            _cts?.Cancel();
+
+            // Release the old listener explicitly: GetContextAsync won't return on its own, and the
+            // old port must be freed before the new listener can bind it. This also gives a retry
+            // path if the initial bind failed (e.g. port conflict): toggling the setting re-tries.
+            HttpListener old = _listener;
+            _listener = null;
+            _boundPort = 0;
+            try
+            {
+                old?.Stop();
+                old?.Close();
+            }
+            catch (Exception ex)
+            {
+                LogMessage("Error stopping the previous listener: " + ex.Message);
+            }
+
+            _cts = new CancellationTokenSource();
+            var token = _cts.Token;   // Capture now: the lambda must use THIS cts even if settings trigger another restart.
+            Task.Run(() => StartListener(token));
+        }
+
+        private async Task StartListener(CancellationToken token)
+        {
             LogMessage("Starting HTTP listener...");
-            _listener = new HttpListener();
-            _listener.Prefixes.Add($"http://localhost:{Settings.portNumber}/");
+
+            // Use locals for everything this invocation owns: on a settings-driven restart an older
+            // invocation may still be shutting down while this one starts, and it must never touch
+            // this invocation's listener.
+            var listener = new HttpListener();
+            int port = Settings.portNumber;
+            listener.Prefixes.Add($"http://localhost:{port}/");
 
             try
             {
-                _listener.Start();
-                LogMessage($"HTTP listener started on http://localhost:{Settings.portNumber}/");
+                listener.Start();
+                _listener = listener;
+                _boundPort = port;
+                LogMessage($"HTTP listener started on http://localhost:{port}/");
             }
             catch (HttpListenerException hlex)
             {
@@ -90,8 +149,8 @@ namespace Teleport
             {
                 while (!token.IsCancellationRequested)
                 {
-                    var context = await _listener.GetContextAsync().ConfigureAwait(false);
-                    _ = Task.Run(() => ProcessRequest(context), token);
+                    var context = await listener.GetContextAsync().ConfigureAwait(false);
+                    _ = Task.Run(() => SafeProcessRequest(context), token);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -104,12 +163,48 @@ namespace Teleport
             }
             finally
             {
-                if (_listener?.IsListening == true)
+                if (listener.IsListening)
                 {
-                    _listener.Stop();
-                    _listener.Close();
+                    listener.Stop();
+                    listener.Close();
+                }
+                if (_boundPort == port)
+                {
+                    _boundPort = 0;
+                }
+                if (ReferenceEquals(_listener, listener))
+                {
+                    _listener = null;
                 }
                 LogMessage("HTTP listener stopped.");
+            }
+        }
+
+        // v2: safety wrapper around ProcessRequest. Most responses are handed to main-thread
+        // coroutines (which own closing them), so this only guards the synchronous paths: any
+        // escaping exception is answered with a 500 instead of leaving the response open forever
+        // (the browser's fetch() has no default timeout - a hung response stalls the client).
+        private void SafeProcessRequest(HttpListenerContext context)
+        {
+            try
+            {
+                ProcessRequest(context);
+            }
+            catch (Exception ex)
+            {
+                LogMessage("ProcessRequest failed: " + ex.Message);
+                try
+                {
+                    SendTextResponse(context.Response, "Internal server error.", 500);
+                }
+                catch
+                {
+                    // Response already partially sent or client gone - nothing more to do.
+                }
+                finally
+                {
+                    try { context.Response.Close(); } catch { /* already closed */ }
+                }
             }
         }
 
@@ -121,14 +216,9 @@ namespace Teleport
 
             response.Headers.Add("Access-Control-Allow-Origin", "*");
 
-            // Check if teleport service is enabled
-            if (!Settings.options.enableTeleport)
-            {
-                string errorMsg = "Teleport service is disabled. Enable Teleport in the mod options.";
-                LogMessage(errorMsg);
-                SendTextResponse(response, errorMsg, 503);
-                return;
-            }
+            // v2: the enableTeleport gate moved into the /teleport branch below - the read-only
+            // endpoints (/scene, /getconfig) must work while teleport is disabled so the map
+            // client can still load.
 
 #if DEBUG
             LogMessage($"request URL: {request.Url}");
@@ -143,6 +233,19 @@ namespace Teleport
 
             if (request.Url.AbsolutePath.Equals("/teleport", StringComparison.OrdinalIgnoreCase))
             {
+                // v2: gate ONLY /teleport - read-only endpoints stay available while teleport is
+                // off (the client disables POI clicks using the enableTeleport value from /getconfig).
+                // Read the synced static (updated on settings load/confirm): same value /getconfig
+                // reports, and no null-reference risk before Settings.OnLoad() has run
+                // (Settings.options was null until then, which hung the client).
+                if (!Settings.enableTeleport)
+                {
+                    string errorMsg = "Teleport service is disabled. Enable Teleport in the mod options.";
+                    LogMessage(errorMsg);
+                    SendTextResponse(response, errorMsg, 503);
+                    return;
+                }
+
                 // Request to Teleport player
                 string requestedScene = query["scene"]; // Get requested scene, x, y, z
                 if (string.IsNullOrEmpty(requestedScene) || 
@@ -220,15 +323,26 @@ namespace Teleport
                     targetPos = hit.point + Vector3.up * 1f;
                 }
 
+                // v2: preserve the player's facing (the README promises rotation preservation;
+                // v1 passed Quaternion.identity, snapping the player to a fixed heading).
+                // Read defensively: if anything throws (IL2CPP interop hiccup, destroyed
+                // transform), fall back to identity - the old behaviour - rather than failing
+                // the whole teleport.
                 Quaternion currentRotation = Quaternion.identity;
+                try
+                {
+                    currentRotation = playerManager.transform.rotation;
+                }
+                catch (Exception rotEx)
+                {
+                    LogMessage("Could not read player rotation; teleporting without preserving facing: " + rotEx.Message);
+                }
 
 //#if DEBUG
 //                LogMessage($"TeleportPlayer targetPOS={targetPos}, currentRotation={currentRotation}");
 //#endif
 
                 playerManager.TeleportPlayer(targetPos, currentRotation);
-
-                // Old (crashes in IL2CPP sometimes):
                 string successMsg = $"Teleported in {currentScene} to ({targetPos.x:F2}, {targetPos.y:F2}, {targetPos.z:F2})";
 
                 LogMessage(successMsg);
@@ -424,7 +538,11 @@ namespace Teleport
              */
             try
             {
-                string? str_portNumber = Settings.portNumber.ToString();
+                // v2: report the port the listener is ACTUALLY serving, not the configured value -
+                // client v2.0.4 follows this number to reach the server. Falls back to the
+                // configured port if the listener isn't up (yet).
+                int actualPort = _boundPort != 0 ? _boundPort : Settings.portNumber;
+                string? str_portNumber = actualPort.ToString();
                 string? str_enableTeleport = Settings.enableTeleport.ToString();
                 string? str_groundSnappingYoffset = Settings.groundSnappingYoffset.ToString();
                 string? str_poiRadius = Settings.poiRadius.ToString();
@@ -481,4 +599,4 @@ namespace Teleport
             response.OutputStream.Write(buffer, 0, buffer.Length);
         }
     } // class TeleportMain
-} // namespace Teleport
+} // namespace TeleportV2
