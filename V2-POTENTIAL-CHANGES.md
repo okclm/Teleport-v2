@@ -185,9 +185,12 @@ the current scene map.
 
 ## Future / architectural
 
-- [ ] **Replace polling with SSE push** — approved; **server side implemented in
-  v2.1.0** (see Changelog); client `EventSource` handlers + polling-fallback removal
-  still pending. (The workspace namesake; analysis in Decisions.)
+- [ ] **Replace polling with SSE push** — approved; **server side shipped in
+  v2.1.0** (see Changelog); **client side shipped in map client v2.0.5**
+  (EventSource + hello/scene/config handlers, browser-tested against the
+  mock server in the client repo's `mock/`). Remaining: delete the client's
+  polling fallback once SSE is trusted in-game. (The workspace namesake;
+  analysis in Decisions.)
   Scope:
   - Server: `GET /events` — `Content-Type: text/event-stream`, response held open, named
     events (`hello`, `scene`, `config`, `position`); `hello` carries full current state
