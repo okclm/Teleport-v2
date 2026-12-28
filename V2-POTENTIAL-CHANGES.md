@@ -31,7 +31,7 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
 
 ## Decisions (deliberated, not planned)
 
-- **Push transport: SSE over the existing HttpListener (recommended — awaiting approval).**
+- **Push transport: SSE over the existing HttpListener — approved (user decision).**
   HttpListener cannot do WebSocket protocol upgrades in this IL2CPP/Mono context; true
   WebSocket would need a raw `TcpListener` + hand-rolled RFC 6455 server (several hundred
   fiddly lines) plus hand-rolled client reconnect logic. SSE keeps the "client initiates,
@@ -174,7 +174,8 @@ the current scene map.
 
 ## Future / architectural
 
-- [ ] **Replace polling with SSE push** (the workspace namesake; analysis in Decisions).
+- [ ] **Replace polling with SSE push** — approved; first implementation target (the
+  workspace namesake; analysis in Decisions).
   Scope:
   - Server: `GET /events` — `Content-Type: text/event-stream`, response held open, named
     events (`hello`, `scene`, `config`, `position`); `hello` carries full current state
