@@ -13,10 +13,10 @@ using System.Runtime.InteropServices;
 //Version numbers in C# are a set of 1 to 4 positive integers separated by periods.
 //Mods typically use 3 numbers. For example: 1.2.1
 //The mod version need specified in three places.
-[assembly: AssemblyVersion("2.0.0")]
-[assembly: AssemblyFileVersion("2.0.0")]
+[assembly: AssemblyVersion("2.1.0")]
+[assembly: AssemblyFileVersion("2.1.0")]
 //[assembly: MelonInfo(typeof(SvgTeleportMod), "Teleport", "1.0.0", "OKCLM", null)]
-[assembly: MelonInfo(typeof(TeleportMain), "Teleport v2", "2.0.0", "OKCLM", null)]
+[assembly: MelonInfo(typeof(TeleportMain), "Teleport v2", "2.1.0", "OKCLM", null)]
 
 //This tells MelonLoader that the mod is only for The Long Dark.
 [assembly: MelonGame("Hinterland", "TheLongDark")]

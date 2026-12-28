@@ -16,6 +16,17 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
 
 ## Changelog
 
+- **v2.1.0** — SSE push (the approved transport). `GET /events` streams:
+  `hello` (full state — scene + difficulty + typed config — on every connect/reconnect,
+  so clients resync free), `scene` (effective scene incl. MineTransitionZone synthesis
+  + difficulty, only on change) and `config` (typed JSON, only on change). A
+  main-thread evaluator coroutine (~1 s tick) is the single writer; keepalive comment
+  every ~15 s doubles as dead-client detection; multi-tab safe. `/events` is
+  read-only (not gated by `enableTeleport`, same policy as `/scene`//`/getconfig`).
+  Scene detection extracted into a shared `GetEffectiveSceneName()` so the `/scene`
+  endpoint and the evaluator can never disagree. Legacy polling endpoints unchanged
+  (client keeps polling as fallback until SSE is trusted in-game). Compile-verified
+  in the sandbox build; in-game verification pending.
 - **v2.0.0** — Baseline + first bug fixes (Priority 0 + Priority 1). Coexistence:
   assembly/namespace renamed to `TeleportV2`, MelonInfo name + settings menu label
   "Teleport v2" (fresh settings on first run), `MOD_VERSION_NUMBER` → "Version 2.0 -
@@ -174,8 +185,9 @@ the current scene map.
 
 ## Future / architectural
 
-- [ ] **Replace polling with SSE push** — approved; first implementation target (the
-  workspace namesake; analysis in Decisions).
+- [ ] **Replace polling with SSE push** — approved; **server side implemented in
+  v2.1.0** (see Changelog); client `EventSource` handlers + polling-fallback removal
+  still pending. (The workspace namesake; analysis in Decisions.)
   Scope:
   - Server: `GET /events` — `Content-Type: text/event-stream`, response held open, named
     events (`hello`, `scene`, `config`, `position`); `hello` carries full current state

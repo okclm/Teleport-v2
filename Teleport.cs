@@ -23,9 +23,9 @@ namespace TeleportV2
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 2.0 - 12/28/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.1 - 12/28/2026 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 2.0 - 12/28/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.1 - 12/28/2026";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -41,6 +41,23 @@ namespace TeleportV2
         private CancellationTokenSource _cts;
         private int _boundPort = 0;               // The port the listener is ACTUALLY serving (0 = not listening).
         private static TeleportMain? _instance;   // Set in OnInitializeMelon so the settings menu can restart the listener.
+
+        // ==================== SSE (Server-Sent Events) ====================
+        // v2.1: GET /events streams scene/config changes to connected clients (browser
+        // EventSource), removing the "wait for the next poll" latency. HTTP threads only
+        // REGISTER connections (marking them for a hello); the main-thread evaluator
+        // (StateEvaluatorCoroutine) is the single writer for all streams. All stream access
+        // is serialized by _sseLock; a failed write means the client is gone and gets dropped.
+
+        private sealed class SseClient
+        {
+            public HttpListenerResponse Response;
+            public StreamWriter Writer;
+            public bool PendingHello;   // Evaluator sends `hello` (full state) on its next tick.
+        }
+
+        private readonly List<SseClient> _sseClients = new List<SseClient>();
+        private readonly object _sseLock = new object();
 
         public override void OnInitializeMelon()
         {
@@ -66,6 +83,9 @@ namespace TeleportV2
             _cts = new CancellationTokenSource();
             var token = _cts.Token;   // Capture now: the lambda must use THIS cts even if settings trigger another restart.
             Task.Run(() => StartListener(token));
+
+            // v2.1: start the SSE state evaluator (main thread; runs for the life of the game).
+            MelonCoroutines.Start(StateEvaluatorCoroutine());
         }
 
         public override void OnApplicationQuit()
@@ -74,6 +94,16 @@ namespace TeleportV2
             _cts?.Cancel();
             _listener?.Stop();
             _listener?.Close();
+
+            // v2.1: close any open SSE streams (clients' EventSource will retry on its own).
+            lock (_sseLock)
+            {
+                foreach (SseClient client in _sseClients)
+                {
+                    try { client.Response.Close(); } catch { /* client already gone */ }
+                }
+                _sseClients.Clear();
+            }
         }
 
         // Called by TeleportSettings.OnConfirm after the static settings have been synced.
@@ -268,6 +298,31 @@ namespace TeleportV2
             {
                     // Queue the actual getconfig to main thread
                     MelonCoroutines.Start(PerformGetConfigCoroutine(context.Response));
+            } else if (request.Url.AbsolutePath.Equals("/events", StringComparison.OrdinalIgnoreCase))
+            {
+                // v2.1: SSE stream (read-only like /scene and /getconfig - NOT gated by enableTeleport).
+                // The response stays OPEN; StateEvaluatorCoroutine owns all writes to it. Never close
+                // the response on this success path (and SafeProcessRequest only touches it on exceptions).
+                try
+                {
+                    response.StatusCode = 200;
+                    response.ContentType = "text/event-stream";
+                    response.Headers.Add("Cache-Control", "no-cache");
+
+                    var writer = new StreamWriter(response.OutputStream, new UTF8Encoding(false));
+                    var client = new SseClient { Response = response, Writer = writer, PendingHello = true };
+
+                    lock (_sseLock)
+                    {
+                        _sseClients.Add(client);
+                    }
+                    LogMessage($"SSE client connected ({_sseClients.Count} total); evaluator will send hello on its next tick.");
+                }
+                catch (Exception ex)
+                {
+                    LogMessage("SSE setup failed: " + ex.Message);
+                    try { response.Close(); } catch { /* nothing more to do */ }
+                }
             } else {
                 LogMessage($"Undefined request: {request.Url}");
                 SendTextResponse(response, $"Undefined request: {request.Url}", 400);
@@ -359,13 +414,104 @@ namespace TeleportV2
             }
         }
 
+        // v2.1: the "effective" scene name - the active Unity scene plus the MineTransitionZone
+        // section synthesis (clients target the two cave sections as separate scenes).
+        // Shared by the /scene endpoint and the SSE state evaluator so both always agree.
+        // Runs on MAIN THREAD - safe for all Unity calls. Returns null if the scene name
+        // cannot be determined.
+        private string? GetEffectiveSceneName()
+        {
+            string currentScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+
+            if (currentScene == null)
+            {
+                return null;
+            }
+
+            // We have some special handling for the MineTransitionZone scene, which contains two distinct sections that we want
+            // to be able to identify separately.
+            if (currentScene == "MineTransitionZone")
+            {
+                // You can add code here to run when the MineTransitionZone scene is active
+                LogMessage("MineTransitionZone (Cinder Hills Mine) scene seen.");
+
+                // Let's see which "entrance" we are using to enter the mine
+                var playerManager = GameManager.GetVpFPSPlayer();
+                if (playerManager != null)
+                {
+                    Vector3 playerPos = playerManager.gameObject.transform.position;
+                    LogMessage($"Player position in MineTransitionZone: ({playerPos.x:F2}, {playerPos.y:F2}, {playerPos.z:F2})");
+
+                    // ToDo: We have a bug where if we are in the Southern most portion of the Aurora Mine section of the MineTransitionZone, we are closer to the
+                    // CH-PV transition cave entrance than the Aurora Mine entrance, so we are incorrectly identifying that we are in the CH-PV transition cave section.
+                    // We need to add some additional logic to correctly identify which section we are in when we are in that area.
+                    // Let's ignore the CH entrance for now and just use the PV entrance as the reference point for the CH-PV transition cave, since the PV entrance
+                    // is deeper in the CH-PV transition cave and should be closer to most of the area of the CH-PV transition cave than the CH entrance is.
+
+
+                    // Bad hack idea... it appears that if the Y coordinate is greater than 80, you are in the Aurora Mine section,
+                    // and if it is less than 80, you are in the CH-PV transition cave section.
+                    // This isn't perfect but it might be good enough to fix the bug where the Southern most portion of the Aurora Mine section is incorrectly identified as being in the CH-PV transition cave section.
+
+                    if (playerPos.z > 80)
+                    {
+                        LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section (identified by Z coordinate).");
+                        currentScene = "MineTransitionZone_AuroraMine";
+                    }
+                    else
+                    {
+                        LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section (identified by Z coordinate).");
+                        currentScene = "MineTransitionZone_CHtoPV";
+                    }
+
+                    // distanceTransitionCHtoPV is the closest distance to either entrance in the CH-PV transition cave
+                    //float distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f));   // Distance to CH exit in the CH-PV transition cave
+                    float distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));   // Distance to PV exit in the CH-PV transition cave
+
+                    // Is the CH exit closer than the PV exit?  We check both and take the smaller distance to account
+                    // for the fact that the player could be in either section of the CH-PV transition cave, which has two entrances/exits.
+                    // Let's ignore the CH exit for now.
+                    //if (Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f)) < distanceTransitionCHtoPV)   // Distance to CH exit in the CH-PV transition cave
+                    //{
+                    //    distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));
+                    //}
+
+                    // distanceAuroraMine is the distance to the Aurora Mine entrance
+                    float distanceAuroraMine = Vector3.Distance(playerPos, new Vector3(-144.39f, -80.92f, 327.06f));
+
+                    // Whichever distance is smaller indicates which entrance we are closest to and
+                    // therefore which section of the MineTransitionZone we are in.
+
+                    LogMessage($"Distance to CH-PV transition cave: {distanceTransitionCHtoPV:F2}, distance to Aurora Mine entrance: {distanceAuroraMine:F2}");
+                    //if (distanceTransitionCHtoPV < distanceAuroraMine)
+                    //{
+                    //    // We are in the CH-PV transition cave section
+                    //    LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section.");
+                    //    currentScene = "MineTransitionZone_CHtoPV";
+                    //} 
+                    //else
+                    //{   // We are in the Aurora Mine entrance section
+                    //    LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section.");
+                    //    currentScene = "MineTransitionZone_AuroraMine";
+                    //}
+                }
+                else
+                {
+                    LogMessage("Unable to determine player position.  GameManager.GetPlayerManagerComponent() not available on MineTransitionZone initialization.");
+                    currentScene = "MineTransitionZone";
+                }
+            }   // End of special handling for MineTransitionZone scene
+
+            return currentScene;
+        }
+
         // Runs on MAIN THREAD - safe for all Unity calls
         // the "current_scene" request also returns the difficulty (referred to in the game code as ExperienceMode.m_ModeType).
         private IEnumerator PerformCurrentSceneCoroutine(HttpListenerResponse response)
         {
             try
             {
-                string currentScene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
+                string? currentScene = GetEffectiveSceneName();
 
                 if (currentScene==null)
                 {
@@ -374,80 +520,6 @@ namespace TeleportV2
                     SendTextResponse(response, errorMsg, 404);
                     yield break;
                 }
-
-                // We have some special handling for the MineTransitionZone scene, which contains two distinct sections that we want
-                // to be able to identify separately.
-                if (currentScene == "MineTransitionZone")
-                {
-                    // You can add code here to run when the MineTransitionZone scene is active
-                    LogMessage("MineTransitionZone (Cinder Hills Mine) scene seen.");
-
-                    // Let's see which "entrance" we are using to enter the mine
-                    var playerManager = GameManager.GetVpFPSPlayer();
-                    if (playerManager != null)
-                    {
-                        Vector3 playerPos = playerManager.gameObject.transform.position;
-                        LogMessage($"Player position in MineTransitionZone: ({playerPos.x:F2}, {playerPos.y:F2}, {playerPos.z:F2})");
-
-                        // ToDo: We have a bug where if we are in the Southern most portion of the Aurora Mine section of the MineTransitionZone, we are closer to the
-                        // CH-PV transition cave entrance than the Aurora Mine entrance, so we are incorrectly identifying that we are in the CH-PV transition cave section.
-                        // We need to add some additional logic to correctly identify which section we are in when we are in that area.
-                        // Let's ignore the CH entrance for now and just use the PV entrance as the reference point for the CH-PV transition cave, since the PV entrance
-                        // is deeper in the CH-PV transition cave and should be closer to most of the area of the CH-PV transition cave than the CH entrance is.
-
-
-                        // Bad hack idea... it appears that if the Y coordinate is greater than 80, you are in the Aurora Mine section,
-                        // and if it is less than 80, you are in the CH-PV transition cave section.
-                        // This isn't perfect but it might be good enough to fix the bug where the Southern most portion of the Aurora Mine section is incorrectly identified as being in the CH-PV transition cave section.
-
-                        if (playerPos.z > 80)
-                        {
-                            LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section (identified by Z coordinate).");
-                            currentScene = "MineTransitionZone_AuroraMine";
-                        }
-                        else
-                        {
-                            LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section (identified by Z coordinate).");
-                            currentScene = "MineTransitionZone_CHtoPV";
-                        }
-
-                        // distanceTransitionCHtoPV is the closest distance to either entrance in the CH-PV transition cave
-                        //float distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f));   // Distance to CH exit in the CH-PV transition cave
-                        float distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));   // Distance to PV exit in the CH-PV transition cave
-
-                        // Is the CH exit closer than the PV exit?  We check both and take the smaller distance to account
-                        // for the fact that the player could be in either section of the CH-PV transition cave, which has two entrances/exits.
-                        // Let's ignore the CH exit for now.
-                        //if (Vector3.Distance(playerPos, new Vector3(42.61f, 0.99f, 73.90f)) < distanceTransitionCHtoPV)   // Distance to CH exit in the CH-PV transition cave
-                        //{
-                        //    distanceTransitionCHtoPV = Vector3.Distance(playerPos, new Vector3(-92.54f, -5.17f, -63.09f));
-                        //}
-
-                        // distanceAuroraMine is the distance to the Aurora Mine entrance
-                        float distanceAuroraMine = Vector3.Distance(playerPos, new Vector3(-144.39f, -80.92f, 327.06f));
-
-                        // Whichever distance is smaller indicates which entrance we are closest to and
-                        // therefore which section of the MineTransitionZone we are in.
-
-                        LogMessage($"Distance to CH-PV transition cave: {distanceTransitionCHtoPV:F2}, distance to Aurora Mine entrance: {distanceAuroraMine:F2}");
-                        //if (distanceTransitionCHtoPV < distanceAuroraMine)
-                        //{
-                        //    // We are in the CH-PV transition cave section
-                        //    LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section.");
-                        //    currentScene = "MineTransitionZone_CHtoPV";
-                        //} 
-                        //else
-                        //{   // We are in the Aurora Mine entrance section
-                        //    LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section.");
-                        //    currentScene = "MineTransitionZone_AuroraMine";
-                        //}
-                    }
-                    else
-                    {
-                        LogMessage("Unable to determine player position.  GameManager.GetPlayerManagerComponent() not available on MineTransitionZone initialization.");
-                        currentScene = "MineTransitionZone";
-                    }
-                }   // End of special handling for MineTransitionZone scene
 
                 // Return current scene and difficulty as JSON
                 var status = new
@@ -579,6 +651,183 @@ namespace TeleportV2
                 response.Close();
             }
         }   // PerformGetConfigCoroutine
+
+        // ==================== SSE implementation (v2.1) ====================
+
+        // Write one SSE event (`event: name` + `data: json` + blank line). Caller must hold
+        // _sseLock. Returns false if the write failed - the client is gone and gets dropped.
+        private bool TryWriteSseEvent(SseClient client, string eventName, string json)
+        {
+            try
+            {
+                client.Writer.Write($"event: {eventName}\n");
+                client.Writer.Write($"data: {json}\n\n");
+                client.Writer.Flush();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LogMessage($"SSE write failed (event '{eventName}'): {ex.Message}");
+                return false;
+            }
+        }
+
+        // SSE comment line - keeps intermediaries idle and doubles as a cheap liveness probe
+        // (a write to a disconnected client fails, which is how dead clients get detected).
+        // Caller must hold _sseLock.
+        private bool TryWriteSseKeepalive(SseClient client)
+        {
+            try
+            {
+                client.Writer.Write(": keepalive\n\n");
+                client.Writer.Flush();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LogMessage($"SSE keepalive failed: {ex.Message}");
+                return false;
+            }
+        }
+
+        // v2.1: typed config snapshot for SSE (the legacy /getconfig still returns strings for
+        // old clients; the new contract uses proper JSON types). Reports the ACTUAL port.
+        private object BuildConfigObject()
+        {
+            int actualPort = _boundPort != 0 ? _boundPort : Settings.portNumber;
+            return new
+            {
+                portNumber = actualPort,
+                enableTeleport = Settings.enableTeleport,
+                groundSnappingYoffset = Settings.groundSnappingYoffset,
+                poiRadius = Settings.poiRadius,
+                mapRefreshSeconds = Settings.mapRefreshSeconds
+            };
+        }
+
+        private string BuildConfigJson()
+        {
+            return System.Text.Json.JsonSerializer.Serialize(BuildConfigObject());
+        }
+
+        // `hello` carries the FULL current state (scene + difficulty + config) so a (re)connecting
+        // client resyncs with one event - no separate /scene + /getconfig round-trips needed.
+        private string BuildHelloJson(string sceneName, string experienceMode)
+        {
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                sceneName,
+                experienceMode,
+                config = BuildConfigObject()
+            });
+        }
+
+        // Same shape as the /scene endpoint's response, so the client shares one apply-handler.
+        private string BuildSceneJson(string sceneName, string experienceMode)
+        {
+            return System.Text.Json.JsonSerializer.Serialize(new
+            {
+                sceneName,
+                experienceMode
+            });
+        }
+
+        // v2.1: the SSE evaluator - MAIN THREAD coroutine, ticks ~1x/second for the life of the
+        // game. It is the ONLY writer to SSE streams:
+        //   - `hello`  (full state) to newly connected clients;
+        //   - `scene`  when the effective scene (incl. MineTransitionZone synthesis) or difficulty changes;
+        //   - `config` when any config value changes;
+        //   - a keepalive comment every ~15 s (also drops clients whose streams broke).
+        // With no clients connected it does no Unity reads at all.
+        private IEnumerator StateEvaluatorCoroutine()
+        {
+            string? lastScene = null;        // null = baseline not established yet
+            string? lastDifficulty = null;
+            string? lastConfigJson = null;
+            DateTime lastKeepalive = DateTime.MinValue;
+
+            while (true)
+            {
+                yield return new WaitForSeconds(1.0f);
+
+                lock (_sseLock)
+                {
+                    if (_sseClients.Count == 0)
+                    {
+                        continue;    // Nobody listening - skip the Unity reads entirely.
+                    }
+
+                    // Compute the current state (defensively - a failed read must not kill the loop).
+                    string? sceneName = null;
+                    try
+                    {
+                        sceneName = GetEffectiveSceneName();
+                    }
+                    catch (Exception ex)
+                    {
+                        LogMessage("SSE evaluator: scene read failed: " + ex.Message);
+                    }
+                    string difficulty = GetCurrentExperienceMode();   // Has its own try/catch ("Error" fallback).
+                    string configJson = BuildConfigJson();
+
+                    bool sceneChanged = sceneName != null && (sceneName != lastScene || difficulty != lastDifficulty);
+                    bool configChanged = configJson != lastConfigJson;
+                    bool doKeepalive = (DateTime.UtcNow - lastKeepalive).TotalSeconds >= 15.0;
+                    string sceneJson = sceneName != null ? BuildSceneJson(sceneName, difficulty) : "";
+
+                    List<SseClient>? dead = null;
+                    foreach (SseClient client in _sseClients)
+                    {
+                        bool alive = true;
+                        bool sent = false;
+
+                        if (client.PendingHello)
+                        {
+                            if (sceneName != null)
+                            {
+                                alive = TryWriteSseEvent(client, "hello", BuildHelloJson(sceneName, difficulty));
+                                sent = alive;
+                                if (alive) client.PendingHello = false;
+                            }
+                            // sceneName == null: keep the client pending; retry next tick.
+                        }
+                        else
+                        {
+                            if (alive && sceneChanged) { alive = TryWriteSseEvent(client, "scene", sceneJson); sent = alive; }
+                            if (alive && configChanged) { alive = TryWriteSseEvent(client, "config", configJson); sent = true; }
+                            if (alive && !sent && doKeepalive) { alive = TryWriteSseKeepalive(client); }
+                        }
+
+                        if (!alive)
+                        {
+                            (dead ??= new List<SseClient>()).Add(client);
+                        }
+                    }
+
+                    // Baselines = what connected clients now know (hello delivered current state).
+                    if (sceneName != null)
+                    {
+                        lastScene = sceneName;
+                        lastDifficulty = difficulty;
+                    }
+                    lastConfigJson = configJson;
+                    if (doKeepalive)
+                    {
+                        lastKeepalive = DateTime.UtcNow;
+                    }
+
+                    if (dead != null)
+                    {
+                        foreach (SseClient client in dead)
+                        {
+                            _sseClients.Remove(client);
+                            try { client.Response.Close(); } catch { /* already gone */ }
+                        }
+                        LogMessage($"Dropped {dead.Count} dead SSE client(s); {_sseClients.Count} remain.");
+                    }
+                }
+            }
+        }   // StateEvaluatorCoroutine
 
         private void SendTextResponse(HttpListenerResponse response, string message, int statusCode)
         {
