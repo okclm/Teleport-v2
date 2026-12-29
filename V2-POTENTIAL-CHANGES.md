@@ -73,6 +73,8 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
   (`...\Mods\Teleport\bin`); building v2 no longer writes into v1's folder.
 - [ ] Decide the v2 DLL build/deploy flow (manual copy to `Mods\`? post-build event?) —
   with the rename above, it can no longer overwrite the v1 DLL.
+  Update (2026-12-29): sandbox builds now always use **-c Debug** (see below — Release
+  strips all logging); artifact at `bin\Debug\TeleportV2.dll`, verified by SHA256.
 
 ## Priority 1 — Bugs that affect behaviour
 
@@ -177,6 +179,13 @@ the current scene map.
 - [ ] **`LogMessage` is DEBUG-only** (Teleport.cs:31–38): release builds log nothing to
   MelonLoader, making the client's console the only observability. Consider a
   config-driven log level later.
+  Update (2026-12-29): resolved by convention for now — **all dev builds use `-c Debug`**
+  (user instruction; matches their other mods, which all run as Debug builds). This item
+  cost a real debugging round on 2026-12-29: a Release DLL showed zero mod output in
+  latest.log during the v2.1.0 in-game test, making a healthy-or-broken listener
+  indistinguishable. The gate stays in the code (it's the v1 convention); the build
+  configuration is the fix. Still open long-term: a config-driven log level so even
+  Release builds can be made observable.
 - [ ] **Hardcoded constants:** MineTransitionZone entrance distances (Teleport.cs:302,
   313) and the Z>80 section hack (:289, with its known bug noted at :278–280) —
   candidates for named constants/config once the section-detection bug is addressed.
