@@ -211,6 +211,27 @@ the current scene map.
   per-region affine transforms (`affine/*_affine.json` in the client repo, cf.
   `test_affine*.html`) if they encode rotation, or use a per-region north-offset
   constant. Decide before rendering.
+  **Research findings (2026-12-29):** the affine matrices DO encode orientation — they
+  are full 2×2 linear transforms (A, B, C, D), not scale+translate. Survey of all 55
+  `affine/*_affine.json` (convention from `test_affine.html`:
+  `pxX = A·x + B·z + Tx`, `pxY = C·x + D·z + Ty`): most regions sit at ~0° (world +X →
+  screen right, +Z → screen up), but 28 of 55 deviate >5° — a ~±90° family (RuralRegion,
+  IceCaveA/B, MountainPassCaveA, LongRailTransitionZone, …), a ~180° family (Dam,
+  DamTransitionZone, MountainPassRegion, BlackrockTransitionZone, …), and arbitrary
+  angles for caves/zones (HubCave ~38°, MountainCaveB ~−150°, MineTransitionZone_CHtoPV
+  ~−124°, …). Many small calibrations (4–10 points) carry real shear/anisotropy
+  (orthogonality dot product as low as 0.44 — MountainCaveA — vs 1.0 for a clean
+  rotation+scale), so extracting "the" rotation angle would be approximate anyway.
+  **Proposed resolution (pending user decision): differential mapping — no angle
+  extraction at all.** Map the player position P and P + ε·(facing vector) through the
+  same affine; the pixel-space direction between the two mapped points IS the arrow's
+  on-screen rotation — automatically correct for rotation, flip, scale and shear, per
+  region, with zero manual constants. The mod's position event then only needs to carry
+  yaw (or the world forward vector). Caveats: pick the affine file by the SYNTHESIZED
+  scene name (MineTransitionZone has 3 variants with wildly different orientations — the
+  deferred CHtoPV↔AuroraMine oscillation would visibly flip the arrow); hide the blip
+  gracefully when the affine fetch 404s; the data origin follows the client's P4
+  hardcoded-URL item (the affine JSONs currently load from the v1 repo's raw URLs).
 - [ ] **Client: render the blip** (tracked in the client task list): map live game coords
   → SVG via the same affine pipeline as POIs, draw + rotate the arrow, keep it across
   scene reloads, optionally clamp to the map edge when the player is outside the current
