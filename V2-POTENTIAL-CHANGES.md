@@ -163,6 +163,12 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
   (b) auto-increment on conflict (this item's retry/backoff idea), (c) keep 8080 and
   document "only one Teleport mod listens at a time". User decision — v1 stays installed
   as the fallback, so some coexistence policy is needed.
+  Related limitation (observed 2026-12-29, low priority): a LIVE port change (settings →
+  Confirm → rebind) strands connected clients — the old listener's Stop() kills open SSE
+  streams and both channels (poll + SSE) now point at the dead port, so the client can
+  never learn the new portNumber (the client's applyServerPort port-following only fires
+  when it can still REACH the mod). Manual refresh with ?port=<new> is the workaround.
+  Acceptable for a rare, deliberate action; document rather than engineer around.
   *User leaning (2026-12-29): "V1 is 8080 and V2 is 8081" as the standing arrangement —
   "no one should be running both," but distinct defaults would make accidental
   coexistence harmless instead of conflicting. Caveat for option (a): the CLIENT's
