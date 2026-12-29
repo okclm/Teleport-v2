@@ -143,6 +143,16 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
   *(Partial in v2.0.0: confirming the settings menu re-attempts the bind even when the
   listener is dead — `HandlePortChange` restarts unconditionally on mismatch — but
   there's still no automatic retry/backoff.)*
+  **Update (2026-12-29) — this stopped being theoretical:** during the v2.1.0 in-game
+  test with v1 installed alongside v2, v1's HttpListener (loads first) owned 8080 and
+  v2's bind failed with ErrorCode 183 ("conflicts with an existing registration") —
+  invisible at the time because the Release build logs nothing (see the LogMessage item).
+  Workaround in use: v2 settings → portNumber 8081 → Confirm (rebinds live; client opens
+  `map2.html?port=8081`). **Open design question:** what should v2's DEFAULT port be when
+  v1 is installed? Options: (a) v2 default → 8081 (plus the client's DEFAULT_SERVER_PORT),
+  (b) auto-increment on conflict (this item's retry/backoff idea), (c) keep 8080 and
+  document "only one Teleport mod listens at a time". User decision — v1 stays installed
+  as the fallback, so some coexistence policy is needed.
 - [ ] **`experienceMode` "Error" fallback** (Teleport.cs:406–410): on exception the mod
   returns the string `"Error"`; the client treats it as a difficulty change and reloads
   once (self-stabilising, but noisy). Consider a distinct retryable signal instead.
