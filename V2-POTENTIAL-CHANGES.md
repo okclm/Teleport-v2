@@ -11,11 +11,24 @@ Line numbers below refer to that baseline unless noted.
 **Repo:** push to the `v2` remote (`okclm/Teleport-v2`) only. `origin` (`okclm/Teleport`,
 v1) is configured but must never receive pushes from this folder.
 
-**Safety principle:** V1 (client + mod) stays installed and untouched. Every tier below is
-independently shippable — if v2 stops paying off at any point, we simply stay on v1.
+**Safety principle (updated 2026-12-29):** v1 was the installed fallback throughout v2
+development. The user is now removing v1 from the game's Mods folder — v2 replaces v1
+long-term. Parity was verified before that decision: v2 serves every v1 endpoint plus
+`/events`, the same config surface, the identical MineTransitionZone synthesis, and a
+strictly better teleport (facing preserved). The v1 repos stay untouched as an archive —
+re-copying `Teleport.dll` remains the escape hatch if ever needed.
 
 ## Changelog
 
+- **v2.1.2** — Port convention baked in (user decision, "V1 is 8080 and V2 is 8081"):
+  default `portNumber` 8080 → 8081 (settings instance + synced static) and the slider
+  range narrowed to **8081–8089** so the UI can no longer steer v2 into v1's port.
+  Version strings bumped (`AssemblyInfo` 2.1.2, `MOD_VERSION_NUMBER`). The client's
+  `DEFAULT_SERVER_PORT` and the mock server's default port moved to 8081 in the same
+  pass (client v2.1.0 — see the client task list), so no-parameter testing and the
+  no-parameter client both target v2 directly. The user is additionally removing v1
+  from the game's Mods folder (v2 replaces v1 long-term); the 8081 default stays
+  regardless so accidental coexistence remains harmless.
 - **v2.1.1** — Fix: SSE evaluator was a coroutine yielding `WaitForSeconds(1.0f)`, which
   uses SCALED game time — it froze whenever `Time.timeScale == 0` (paused/settings menus)
   and silently stopped sending hello/events (found in the 2026-12-29 in-game test: SSE
@@ -63,8 +76,10 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
 - **Player position blip (arrow showing facing direction): user-requested feature** —
   see Priority 3. Staged: a polled `/position` endpoint first (works on the current
   transport), then it rides SSE push when that lands.
-- **v1 fallback strategy:** all v2 work lives in this folder / the `Teleport-v2` repo;
-  v1 remains the escape hatch at every step.
+- **v1 fallback strategy (updated 2026-12-29):** all v2 work lives in this folder / the
+  `Teleport-v2` repo; v1 remained the escape hatch through development. The user is now
+  dropping v1 from the runtime (Mods folder) — the v1 repos remain the archive-level
+  fallback (re-copy the DLL to revert).
 
 ## Priority 0 — v2 coexistence baseline (prerequisites)
 
@@ -158,24 +173,24 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
   v2's bind failed with ErrorCode 183 ("conflicts with an existing registration") —
   invisible at the time because the Release build logs nothing (see the LogMessage item).
   Workaround in use: v2 settings → portNumber 8081 → Confirm (rebinds live; client opens
-  `map2.html?port=8081`). **Open design question:** what should v2's DEFAULT port be when
-  v1 is installed? Options: (a) v2 default → 8081 (plus the client's DEFAULT_SERVER_PORT),
-  (b) auto-increment on conflict (this item's retry/backoff idea), (c) keep 8080 and
-  document "only one Teleport mod listens at a time". User decision — v1 stays installed
-  as the fallback, so some coexistence policy is needed.
+  `map2.html?port=8081`).
+  **RESOLVED (2026-12-29, user decision): option (a)** — "V1 is 8080 and V2 is 8081" is
+  the standing arrangement, implemented in v2.1.2: mod default `portNumber` 8080 → 8081
+  (instance + static) and the slider range narrowed to 8081–8089 so the UI can no longer
+  steer v2 into v1's port. The client's `DEFAULT_SERVER_PORT` and the mock's default port
+  moved to 8081 in the same pass (the mock caveat is resolved — it moved too, so
+  no-parameter browser testing still works). The user is additionally removing v1 from
+  the Mods folder (v2 replaces v1 long-term); the 8081 default stays regardless so
+  accidental coexistence remains harmless. Automatic retry/backoff on bind failure stays
+  open (low priority now that the defaults cannot collide).
   Related limitation (observed 2026-12-29, low priority): a LIVE port change (settings →
   Confirm → rebind) strands connected clients — the old listener's Stop() kills open SSE
-  streams and both channels (poll + SSE) now point at the dead port, so the client can
-  never learn the new portNumber (the client's applyServerPort port-following only fires
-  when it can still REACH the mod). Manual refresh with ?port=<new> is the workaround.
-  Acceptable for a rare, deliberate action; document rather than engineer around.
-  *User leaning (2026-12-29): "V1 is 8080 and V2 is 8081" as the standing arrangement —
-  "no one should be running both," but distinct defaults would make accidental
-  coexistence harmless instead of conflicting. Caveat for option (a): the CLIENT's
-  DEFAULT_SERVER_PORT interacts with the mock workflow — the mock serves on 8080, so
-  changing the client default to 8081 would break no-param mock testing unless the mock
-  moves too (or the client keeps 8080 + relies on ?port= / the reported portNumber).
-  Decide deliberately, not in passing.*
+  streams and the client can never learn the new portNumber (its port-following only fires
+  when it can still REACH the mod). Manual refresh is the workaround. Acceptable for a
+  rare, deliberate action; document rather than engineer around. (Note: with the v2.1.0
+  SSE-only client there is no poll channel left to fall back on, and the 15 s watchdog
+  re-dials the OLD url — dead after a rebind — so a manual refresh remains the only
+  recovery.)
 - [ ] **`experienceMode` "Error" fallback** (Teleport.cs:406–410): on exception the mod
   returns the string `"Error"`; the client treats it as a difficulty change and reloads
   once (self-stabilising, but noisy). Consider a distinct retryable signal instead.
@@ -219,23 +234,26 @@ the current scene map.
   indistinguishable. The gate stays in the code (it's the v1 convention); the build
   configuration is the fix. Still open long-term: a config-driven log level so even
   Release builds can be made observable.
-- [ ] **Hardcoded constants:** MineTransitionZone entrance distances (Teleport.cs:302,
-  313) and the Z>80 section hack (:289, with its known bug noted at :278–280) —
-  candidates for named constants/config once the section-detection bug is addressed.
+- [ ] **Hardcoded constants:** MineTransitionZone entrance distances (Teleport.cs:502,
+  513 — the commented-out distance-based alternatives at :500–529) and the Z>80 section
+  hack (:489, known bug noted at :478–487) — candidates for named constants/config once
+  the section-detection bug is addressed. *Parity check (2026-12-29): `GetEffectiveSceneName()`
+  is a verbatim extraction of v1's block, bug included — the user-observed
+  CHtoPV↔AuroraMine oscillation near the trigger point is this known v1 flaw (deferred by
+  the user), not a v2 regression; fixing it is a v2-side improvement with nothing to port
+  from v1.*
 - [ ] **README.md describes v1 behaviour** (fixed port 8080; no `/scene`, `/getconfig`,
   or config docs) — refresh for v2 once the endpoint set stabilises.
 
 ## Future / architectural
 
-- [ ] **Replace polling with SSE push** — approved; **server side shipped in
-  v2.1.0** (see Changelog); **client side shipped in map client v2.0.5**
-  (EventSource + hello/scene/config handlers, browser-tested against the
-  mock server in the client repo's `mock/`). Remaining: delete the client's
-  polling fallback once SSE is trusted in-game. (The workspace namesake;
-  analysis in Decisions.)
-  Update (2026-12-29): v2.1.1 fixes the frozen-evaluator bug found in the first
-  in-game test (WaitForSeconds = scaled time; evaluator now OnUpdate-driven —
-  see Changelog). In-game verification of hello/scene/config pushes pending.
+- [x] **Replace polling with SSE push** — *complete.* Server side shipped in v2.1.0
+  (see Changelog); client side in map client v2.0.5; v2.1.1 fixed the frozen-evaluator
+  bug (WaitForSeconds = scaled time → OnUpdate-driven). **In-game verification PASSED
+  2026-12-29** (hello/scene/config pushes, MineTransitionZone synthesis names, a real
+  disconnect→reconnect→resync), and the client's polling fallback was deleted in
+  client v2.1.0 — SSE is now the only transport. (The workspace namesake; analysis in
+  Decisions.)
   Scope:
   - Server: `GET /events` — `Content-Type: text/event-stream`, response held open, named
     events (`hello`, `scene`, `config`, `position`); `hello` carries full current state

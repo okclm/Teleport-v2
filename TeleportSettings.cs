@@ -29,9 +29,9 @@ namespace TeleportV2
         public int groundSnappingYoffset = 0;
 
         [Name("Port number")]
-        [Description("The port number used for the http://localhost:xxxx interface")]
-        [Slider(8080, 8089)]
-        public int portNumber = 8080;
+        [Description("The port number used for the http://localhost:xxxx interface. v2 convention: 8081 (v1 keeps 8080); the slider range enforces the split.")]
+        [Slider(8081, 8089)]
+        public int portNumber = 8081;
 
         [Name("Point-Of-Interest Map Symbol Radius")]
         [Description("The circle radius in pixels of the POI symbol shown on the current scene map.")]
@@ -67,7 +67,7 @@ namespace TeleportV2
     {
         public static TeleportSettings options;
 
-        public static int portNumber = 8080;              // This is the web service port number for the teleport service.
+        public static int portNumber = 8081;              // Web service port for the teleport service (v2 default 8081; 8080 belongs to v1).
         public static bool enableTeleport = false;
         public static int groundSnappingYoffset = 0;
         public static int poiRadius = 25;

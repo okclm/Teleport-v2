@@ -23,9 +23,9 @@ namespace TeleportV2
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 2.1.1 - 12/29/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.1.2 - 12/29/2026 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 2.1.1 - 12/29/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.1.2 - 12/29/2026";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -75,7 +75,7 @@ namespace TeleportV2
             _instance = this;
 
             // v2: load settings BEFORE queueing the listener. StartListener reads Settings.portNumber,
-            // and the old order (Task.Run first) meant the listener could bind the default 8080
+            // and the old order (Task.Run first) meant the listener could bind the default port
             // before the configured port was copied into the statics (startup race).
             try
             {
@@ -84,7 +84,7 @@ namespace TeleportV2
             catch (Exception ex)
             {
                 // Settings failed to load (corrupt JSON, menu registration problem): serve on the
-                // defaults (port 8080, teleport disabled) rather than not serving at all.
+                // defaults (port 8081, teleport disabled) rather than not serving at all.
                 LogMessage("Settings.OnLoad() failed; starting listener with default settings: " + ex.Message);
             }
 
