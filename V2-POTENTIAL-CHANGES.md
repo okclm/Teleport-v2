@@ -16,6 +16,16 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
 
 ## Changelog
 
+- **v2.1.1** — Fix: SSE evaluator was a coroutine yielding `WaitForSeconds(1.0f)`, which
+  uses SCALED game time — it froze whenever `Time.timeScale == 0` (paused/settings menus)
+  and silently stopped sending hello/events (found in the 2026-12-29 in-game test: SSE
+  connected, registration logged, zero events, zero errors; the mod's SSE write pattern
+  was separately proven sound with a sandbox probe reproducing it byte-for-byte). The
+  evaluator is now `EvaluateSseState()`, driven from `OnUpdate()` with a ~1 Hz
+  wall-clock throttle — immune to timeScale and to coroutine-resumption issues. Also:
+  every successful SSE write (event + keepalive) now logs to latest.log, so the next
+  in-game test can distinguish "never wrote" from "wrote but bytes didn't arrive".
+  Version strings bumped in `AssemblyInfo.cs` (MelonInfo 2.1.1) and `MOD_VERSION_NUMBER`.
 - **v2.1.0** — SSE push (the approved transport). `GET /events` streams:
   `hello` (full state — scene + difficulty + typed config — on every connect/reconnect,
   so clients resync free), `scene` (effective scene incl. MineTransitionZone synthesis
@@ -217,6 +227,9 @@ the current scene map.
   mock server in the client repo's `mock/`). Remaining: delete the client's
   polling fallback once SSE is trusted in-game. (The workspace namesake;
   analysis in Decisions.)
+  Update (2026-12-29): v2.1.1 fixes the frozen-evaluator bug found in the first
+  in-game test (WaitForSeconds = scaled time; evaluator now OnUpdate-driven —
+  see Changelog). In-game verification of hello/scene/config pushes pending.
   Scope:
   - Server: `GET /events` — `Content-Type: text/event-stream`, response held open, named
     events (`hello`, `scene`, `config`, `position`); `hello` carries full current state

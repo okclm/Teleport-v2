@@ -23,9 +23,9 @@ namespace TeleportV2
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 2.1 - 12/28/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.1.1 - 12/29/2026 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 2.1 - 12/28/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.1.1 - 12/29/2026";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -46,7 +46,7 @@ namespace TeleportV2
         // v2.1: GET /events streams scene/config changes to connected clients (browser
         // EventSource), removing the "wait for the next poll" latency. HTTP threads only
         // REGISTER connections (marking them for a hello); the main-thread evaluator
-        // (StateEvaluatorCoroutine) is the single writer for all streams. All stream access
+        // (EvaluateSseState, driven from OnUpdate) is the single writer for all streams. All stream access
         // is serialized by _sseLock; a failed write means the client is gone and gets dropped.
 
         private sealed class SseClient
@@ -58,6 +58,14 @@ namespace TeleportV2
 
         private readonly List<SseClient> _sseClients = new List<SseClient>();
         private readonly object _sseLock = new object();
+
+        // v2.1.1: evaluator state - was coroutine locals; OnUpdate re-enters EvaluateSseState,
+        // so the tick-to-tick memory lives in fields now.
+        private string? _evalLastScene = null;            // null = baseline not established yet
+        private string? _evalLastDifficulty = null;
+        private string? _evalLastConfigJson = null;
+        private DateTime _evalLastKeepalive = DateTime.MinValue;
+        private DateTime _lastSseEvalUtc = DateTime.MinValue;   // OnUpdate throttle (wall-clock)
 
         public override void OnInitializeMelon()
         {
@@ -84,8 +92,33 @@ namespace TeleportV2
             var token = _cts.Token;   // Capture now: the lambda must use THIS cts even if settings trigger another restart.
             Task.Run(() => StartListener(token));
 
-            // v2.1: start the SSE state evaluator (main thread; runs for the life of the game).
-            MelonCoroutines.Start(StateEvaluatorCoroutine());
+            // v2.1: the SSE state evaluator needs no explicit start - it runs from the first
+            // OnUpdate tick (v2.1.1: no longer a coroutine; see OnUpdate / EvaluateSseState).
+        }
+
+        // v2.1.1: driver for the SSE state evaluator. MelonLoader calls OnUpdate on the main
+        // thread every frame (regardless of Time.timeScale); we throttle to ~1 Hz using
+        // WALL-CLOCK time. The evaluator used to be a coroutine yielding WaitForSeconds, which
+        // uses SCALED game time and froze whenever Time.timeScale == 0 (paused menus) - it
+        // silently stopped sending hello/events with no error logged (2026-12-29 in-game test).
+        public override void OnUpdate()
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - _lastSseEvalUtc).TotalSeconds < 1.0)
+            {
+                return;
+            }
+            _lastSseEvalUtc = now;
+
+            try
+            {
+                EvaluateSseState();
+            }
+            catch (Exception ex)
+            {
+                // Never break the game loop over an evaluator tick; the next one retries anyway.
+                LogMessage("SSE evaluator tick failed: " + ex.Message);
+            }
         }
 
         public override void OnApplicationQuit()
@@ -301,7 +334,7 @@ namespace TeleportV2
             } else if (request.Url.AbsolutePath.Equals("/events", StringComparison.OrdinalIgnoreCase))
             {
                 // v2.1: SSE stream (read-only like /scene and /getconfig - NOT gated by enableTeleport).
-                // The response stays OPEN; StateEvaluatorCoroutine owns all writes to it. Never close
+                // The response stays OPEN; the evaluator (EvaluateSseState) owns all writes to it. Never close
                 // the response on this success path (and SafeProcessRequest only touches it on exceptions).
                 try
                 {
@@ -663,6 +696,10 @@ namespace TeleportV2
                 client.Writer.Write($"event: {eventName}\n");
                 client.Writer.Write($"data: {json}\n\n");
                 client.Writer.Flush();
+                // v2.1.1: success log. The 2026-12-29 in-game test could not distinguish "never
+                // wrote" from "wrote but bytes never reached the browser" - this makes the mod's
+                // side of every event visible in latest.log.
+                LogMessage($"SSE event '{eventName}' written and flushed ({json.Length} chars).");
                 return true;
             }
             catch (Exception ex)
@@ -681,6 +718,7 @@ namespace TeleportV2
             {
                 client.Writer.Write(": keepalive\n\n");
                 client.Writer.Flush();
+                LogMessage("SSE keepalive written and flushed.");
                 return true;
             }
             catch (Exception ex)
@@ -732,102 +770,97 @@ namespace TeleportV2
             });
         }
 
-        // v2.1: the SSE evaluator - MAIN THREAD coroutine, ticks ~1x/second for the life of the
-        // game. It is the ONLY writer to SSE streams:
+        // v2.1: the SSE evaluator - MAIN THREAD, ticks ~1x/second for the life of the game
+        // (driven from OnUpdate; see there). It is the ONLY writer to SSE streams:
         //   - `hello`  (full state) to newly connected clients;
         //   - `scene`  when the effective scene (incl. MineTransitionZone synthesis) or difficulty changes;
         //   - `config` when any config value changes;
         //   - a keepalive comment every ~15 s (also drops clients whose streams broke).
         // With no clients connected it does no Unity reads at all.
-        private IEnumerator StateEvaluatorCoroutine()
+        // v2.1.1: this was a coroutine with `yield return new WaitForSeconds(1.0f)`. WaitForSeconds
+        // uses SCALED game time, so the coroutine froze whenever Time.timeScale == 0 (paused menus)
+        // and silently stopped sending events - 2026-12-29 in-game test: SSE connected, zero events,
+        // zero errors. OnUpdate + wall-clock throttling removes that failure mode (and the
+        // coroutine-resumption dependency entirely). Former locals are now fields (see above).
+        private void EvaluateSseState()
         {
-            string? lastScene = null;        // null = baseline not established yet
-            string? lastDifficulty = null;
-            string? lastConfigJson = null;
-            DateTime lastKeepalive = DateTime.MinValue;
-
-            while (true)
+            lock (_sseLock)
             {
-                yield return new WaitForSeconds(1.0f);
-
-                lock (_sseLock)
+                if (_sseClients.Count == 0)
                 {
-                    if (_sseClients.Count == 0)
-                    {
-                        continue;    // Nobody listening - skip the Unity reads entirely.
-                    }
+                    return;    // Nobody listening - skip the Unity reads entirely.
+                }
 
-                    // Compute the current state (defensively - a failed read must not kill the loop).
-                    string? sceneName = null;
-                    try
-                    {
-                        sceneName = GetEffectiveSceneName();
-                    }
-                    catch (Exception ex)
-                    {
-                        LogMessage("SSE evaluator: scene read failed: " + ex.Message);
-                    }
-                    string difficulty = GetCurrentExperienceMode();   // Has its own try/catch ("Error" fallback).
-                    string configJson = BuildConfigJson();
+                // Compute the current state (defensively - a failed read must not kill the loop).
+                string? sceneName = null;
+                try
+                {
+                    sceneName = GetEffectiveSceneName();
+                }
+                catch (Exception ex)
+                {
+                    LogMessage("SSE evaluator: scene read failed: " + ex.Message);
+                }
+                string difficulty = GetCurrentExperienceMode();   // Has its own try/catch ("Error" fallback).
+                string configJson = BuildConfigJson();
 
-                    bool sceneChanged = sceneName != null && (sceneName != lastScene || difficulty != lastDifficulty);
-                    bool configChanged = configJson != lastConfigJson;
-                    bool doKeepalive = (DateTime.UtcNow - lastKeepalive).TotalSeconds >= 15.0;
-                    string sceneJson = sceneName != null ? BuildSceneJson(sceneName, difficulty) : "";
+                bool sceneChanged = sceneName != null && (sceneName != _evalLastScene || difficulty != _evalLastDifficulty);
+                bool configChanged = configJson != _evalLastConfigJson;
+                bool doKeepalive = (DateTime.UtcNow - _evalLastKeepalive).TotalSeconds >= 15.0;
+                string sceneJson = sceneName != null ? BuildSceneJson(sceneName, difficulty) : "";
 
-                    List<SseClient>? dead = null;
-                    foreach (SseClient client in _sseClients)
+                List<SseClient>? dead = null;
+                foreach (SseClient client in _sseClients)
+                {
+                    bool alive = true;
+                    bool sent = false;
+
+                    if (client.PendingHello)
                     {
-                        bool alive = true;
-                        bool sent = false;
-
-                        if (client.PendingHello)
+                        if (sceneName != null)
                         {
-                            if (sceneName != null)
-                            {
-                                alive = TryWriteSseEvent(client, "hello", BuildHelloJson(sceneName, difficulty));
-                                sent = alive;
-                                if (alive) client.PendingHello = false;
-                            }
-                            // sceneName == null: keep the client pending; retry next tick.
+                            alive = TryWriteSseEvent(client, "hello", BuildHelloJson(sceneName, difficulty));
+                            sent = alive;
+                            if (alive) client.PendingHello = false;
                         }
-                        else
-                        {
-                            if (alive && sceneChanged) { alive = TryWriteSseEvent(client, "scene", sceneJson); sent = alive; }
-                            if (alive && configChanged) { alive = TryWriteSseEvent(client, "config", configJson); sent = true; }
-                            if (alive && !sent && doKeepalive) { alive = TryWriteSseKeepalive(client); }
-                        }
-
-                        if (!alive)
-                        {
-                            (dead ??= new List<SseClient>()).Add(client);
-                        }
+                        // sceneName == null: keep the client pending; retry next tick.
+                    }
+                    else
+                    {
+                        if (alive && sceneChanged) { alive = TryWriteSseEvent(client, "scene", sceneJson); sent = alive; }
+                        if (alive && configChanged) { alive = TryWriteSseEvent(client, "config", configJson); sent = true; }
+                        if (alive && !sent && doKeepalive) { alive = TryWriteSseKeepalive(client); }
                     }
 
-                    // Baselines = what connected clients now know (hello delivered current state).
-                    if (sceneName != null)
+                    if (!alive)
                     {
-                        lastScene = sceneName;
-                        lastDifficulty = difficulty;
-                    }
-                    lastConfigJson = configJson;
-                    if (doKeepalive)
-                    {
-                        lastKeepalive = DateTime.UtcNow;
-                    }
-
-                    if (dead != null)
-                    {
-                        foreach (SseClient client in dead)
-                        {
-                            _sseClients.Remove(client);
-                            try { client.Response.Close(); } catch { /* already gone */ }
-                        }
-                        LogMessage($"Dropped {dead.Count} dead SSE client(s); {_sseClients.Count} remain.");
+                        (dead ??= new List<SseClient>()).Add(client);
                     }
                 }
+
+                // Baselines = what connected clients now know (hello delivered current state).
+                if (sceneName != null)
+                {
+                    _evalLastScene = sceneName;
+                    _evalLastDifficulty = difficulty;
+                }
+                _evalLastConfigJson = configJson;
+                if (doKeepalive)
+                {
+                    _evalLastKeepalive = DateTime.UtcNow;
+                }
+
+                if (dead != null)
+                {
+                    foreach (SseClient client in dead)
+                    {
+                        _sseClients.Remove(client);
+                        try { client.Response.Close(); } catch { /* already gone */ }
+                    }
+                    LogMessage($"Dropped {dead.Count} dead SSE client(s); {_sseClients.Count} remain.");
+                }
             }
-        }   // StateEvaluatorCoroutine
+        }   // EvaluateSseState
 
         private void SendTextResponse(HttpListenerResponse response, string message, int statusCode)
         {
