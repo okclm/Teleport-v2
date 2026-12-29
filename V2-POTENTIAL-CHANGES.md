@@ -153,6 +153,13 @@ independently shippable — if v2 stops paying off at any point, we simply stay 
   (b) auto-increment on conflict (this item's retry/backoff idea), (c) keep 8080 and
   document "only one Teleport mod listens at a time". User decision — v1 stays installed
   as the fallback, so some coexistence policy is needed.
+  *User leaning (2026-12-29): "V1 is 8080 and V2 is 8081" as the standing arrangement —
+  "no one should be running both," but distinct defaults would make accidental
+  coexistence harmless instead of conflicting. Caveat for option (a): the CLIENT's
+  DEFAULT_SERVER_PORT interacts with the mock workflow — the mock serves on 8080, so
+  changing the client default to 8081 would break no-param mock testing unless the mock
+  moves too (or the client keeps 8080 + relies on ?port= / the reported portNumber).
+  Decide deliberately, not in passing.*
 - [ ] **`experienceMode` "Error" fallback** (Teleport.cs:406–410): on exception the mod
   returns the string `"Error"`; the client treats it as a difficulty change and reloads
   once (self-stabilising, but noisy). Consider a distinct retryable signal instead.
