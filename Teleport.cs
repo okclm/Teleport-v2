@@ -23,9 +23,9 @@ namespace TeleportV2
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 2.1.2 - 12/29/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.0 - 12/30/2026 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 2.1.2 - 12/29/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.0 - 12/30/2026";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -44,8 +44,9 @@ namespace TeleportV2
 
         // ==================== SSE (Server-Sent Events) ====================
         // v2.1: GET /events streams scene/config changes to connected clients (browser
-        // EventSource), removing the "wait for the next poll" latency. HTTP threads only
-        // REGISTER connections (marking them for a hello); the main-thread evaluator
+        // EventSource), removing the "wait for the next poll" latency. v2.2.0 adds the
+        // `position` event (player blip feed, ~1 Hz) + position inside `hello`. HTTP threads
+        // only REGISTER connections (marking them for a hello); the main-thread evaluator
         // (EvaluateSseState, driven from OnUpdate) is the single writer for all streams. All stream access
         // is serialized by _sseLock; a failed write means the client is gone and gets dropped.
 
@@ -689,7 +690,9 @@ namespace TeleportV2
 
         // Write one SSE event (`event: name` + `data: json` + blank line). Caller must hold
         // _sseLock. Returns false if the write failed - the client is gone and gets dropped.
-        private bool TryWriteSseEvent(SseClient client, string eventName, string json)
+        // logSuccess: v2.2.0 - the 1 Hz `position` event passes false; per-tick success logs
+        // would drown latest.log (failures always log, and a failure drops the client as usual).
+        private bool TryWriteSseEvent(SseClient client, string eventName, string json, bool logSuccess = true)
         {
             try
             {
@@ -699,7 +702,10 @@ namespace TeleportV2
                 // v2.1.1: success log. The 2026-12-29 in-game test could not distinguish "never
                 // wrote" from "wrote but bytes never reached the browser" - this makes the mod's
                 // side of every event visible in latest.log.
-                LogMessage($"SSE event '{eventName}' written and flushed ({json.Length} chars).");
+                if (logSuccess)
+                {
+                    LogMessage($"SSE event '{eventName}' written and flushed ({json.Length} chars).");
+                }
                 return true;
             }
             catch (Exception ex)
@@ -748,15 +754,60 @@ namespace TeleportV2
             return System.Text.Json.JsonSerializer.Serialize(BuildConfigObject());
         }
 
-        // `hello` carries the FULL current state (scene + difficulty + config) so a (re)connecting
-        // client resyncs with one event - no separate /scene + /getconfig round-trips needed.
-        private string BuildHelloJson(string sceneName, string experienceMode)
+        // v2.2.0: live player state for the position blip (PPB). Read on the main thread
+        // from the evaluator's ~1 Hz tick, only while a client is connected. Returns null
+        // when there is no player (main menu, loading) or the read fails - the `position`
+        // event then carries `null` and clients hide their blip.
+        //
+        // The object is the SAME one TeleportPlayer moves and rotates (GetPlayerManagerComponent
+        // - see PerformTeleportCoroutine), so the blip and the teleport can never disagree.
+        // Facing is the transform's forward vector, NOT a yaw number: clients place the blip
+        // by differential mapping (they map P and P + eps*facing through the scene's affine
+        // and read the rotation off the pixel delta), which needs no Euler-angle convention
+        // and is automatically correct for each map's rotation/flip/scale. The horizontal
+        // components are what matters for a top-down map; fy rides along for completeness.
+        private object? BuildPositionObject()
+        {
+            try
+            {
+                var playerManager = GameManager.GetPlayerManagerComponent();
+                if (playerManager == null)
+                {
+                    return null;
+                }
+                Vector3 pos = playerManager.transform.position;
+                Vector3 fwd = playerManager.transform.forward;
+                return new
+                {
+                    x = pos.x,
+                    y = pos.y,
+                    z = pos.z,
+                    fx = fwd.x,
+                    fy = fwd.y,
+                    fz = fwd.z
+                };
+            }
+            catch (Exception ex)
+            {
+                // DEBUG-gated (LogMessage): a persistent failure is visible in latest.log
+                // without spamming release builds. The evaluator keeps ticking either way.
+                LogMessage("SSE evaluator: player position read failed: " + ex.Message);
+                return null;
+            }
+        }
+
+        // `hello` carries the FULL current state (scene + difficulty + config + player
+        // position) so a (re)connecting client resyncs with one event - no separate
+        // /scene + /getconfig round-trips needed. v2.2.0: position is null when there is
+        // no player (e.g. main menu), exactly like the `position` event's null payload.
+        private string BuildHelloJson(string sceneName, string experienceMode, object? position)
         {
             return System.Text.Json.JsonSerializer.Serialize(new
             {
                 sceneName,
                 experienceMode,
-                config = BuildConfigObject()
+                config = BuildConfigObject(),
+                position
             });
         }
 
@@ -772,9 +823,12 @@ namespace TeleportV2
 
         // v2.1: the SSE evaluator - MAIN THREAD, ticks ~1x/second for the life of the game
         // (driven from OnUpdate; see there). It is the ONLY writer to SSE streams:
-        //   - `hello`  (full state) to newly connected clients;
-        //   - `scene`  when the effective scene (incl. MineTransitionZone synthesis) or difficulty changes;
-        //   - `config` when any config value changes;
+        //   - `hello`    (full state) to newly connected clients;
+        //   - `scene`    when the effective scene (incl. MineTransitionZone synthesis) or difficulty changes;
+        //   - `config`   when any config value changes;
+        //   - `position` every tick (v2.2.0) - the player blip feed: {x,y,z,fx,fy,fz} or
+        //     null (no player). Continuous state, so it is not change-driven; the null
+        //     payload doubles as an explicit "hide the blip" and as stream liveness;
         //   - a keepalive comment every ~15 s (also drops clients whose streams broke).
         // With no clients connected it does no Unity reads at all.
         // v2.1.1: this was a coroutine with `yield return new WaitForSeconds(1.0f)`. WaitForSeconds
@@ -804,6 +858,12 @@ namespace TeleportV2
                 string difficulty = GetCurrentExperienceMode();   // Has its own try/catch ("Error" fallback).
                 string configJson = BuildConfigJson();
 
+                // v2.2.0: player state for the blip - read once per tick, shared by hello
+                // and the position events below. null = no player (main menu / loading /
+                // read failure); BuildPositionObject never throws.
+                object? position = BuildPositionObject();
+                string positionJson = position == null ? "null" : System.Text.Json.JsonSerializer.Serialize(position);
+
                 bool sceneChanged = sceneName != null && (sceneName != _evalLastScene || difficulty != _evalLastDifficulty);
                 bool configChanged = configJson != _evalLastConfigJson;
                 bool doKeepalive = (DateTime.UtcNow - _evalLastKeepalive).TotalSeconds >= 15.0;
@@ -819,7 +879,7 @@ namespace TeleportV2
                     {
                         if (sceneName != null)
                         {
-                            alive = TryWriteSseEvent(client, "hello", BuildHelloJson(sceneName, difficulty));
+                            alive = TryWriteSseEvent(client, "hello", BuildHelloJson(sceneName, difficulty, position));
                             sent = alive;
                             if (alive) client.PendingHello = false;
                         }
@@ -829,6 +889,11 @@ namespace TeleportV2
                     {
                         if (alive && sceneChanged) { alive = TryWriteSseEvent(client, "scene", sceneJson); sent = alive; }
                         if (alive && configChanged) { alive = TryWriteSseEvent(client, "config", configJson); sent = true; }
+                        // v2.2.0: position rides EVERY tick (~1 Hz). Success is not logged
+                        // (1 Hz x clients would drown latest.log); a failed write drops the
+                        // client exactly like any other event. With this, the keepalive
+                        // below is a pure fallback - it only fires if position was not sent.
+                        if (alive) { alive = TryWriteSseEvent(client, "position", positionJson, logSuccess: false); sent = alive; }
                         if (alive && !sent && doKeepalive) { alive = TryWriteSseKeepalive(client); }
                     }
 

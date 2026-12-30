@@ -20,6 +20,22 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
 
 ## Changelog
 
+- **v2.2.0** — Player position blip feed (PPB, user-requested; the client side is
+  client v2.2.0). The SSE evaluator now pushes a `position` event every tick (~1 Hz):
+  {x,y,z,fx,fy,fz} — the player's position + the player transform's FORWARD VECTOR (not
+  a yaw number: the client places the blip by differential mapping, so no Euler-angle
+  convention is needed on the wire) — or `null` when there is no player (main menu /
+  loading / read failure), which doubles as an explicit "hide the blip" and as stream
+  liveness. `hello` carries `position` too (reconnects resync the blip free). Reads
+  `GameManager.GetPlayerManagerComponent()` — the SAME object `TeleportPlayer` moves and
+  rotates, so blip and teleport can never disagree — on the main-thread tick, only while
+  a client is connected. Per-tick success writes are NOT logged (1 Hz x clients would
+  drown latest.log); failures log and drop the client as before; keepalives remain a
+  fallback. The staged "REST /position first" plan was skipped (the client is SSE-only
+  since v2.1.0). Version strings bumped (`AssemblyInfo` 2.2.0, `MOD_VERSION_NUMBER`).
+  Sandbox build verified (Debug, SHA256 `7e5a854f…`, deployed to the Mods folder); the
+  mock mirrors the feed (`/mock/position`, `/mock/player`); 7-driver sandbox suite
+  ALL PASS; in-game verification: pending.
 - **v2.1.2** — Port convention baked in (user decision, "V1 is 8080 and V2 is 8081"):
   default `portNumber` 8080 → 8081 (settings instance + synced static) and the slider
   range narrowed to **8081–8089** so the UI can no longer steer v2 into v1's port.
@@ -75,7 +91,9 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
   no code behind — nothing to salvage or avoid.
 - **Player position blip (arrow showing facing direction): user-requested feature** —
   see Priority 3. Staged: a polled `/position` endpoint first (works on the current
-  transport), then it rides SSE push when that lands.
+  transport), then it rides SSE push when that lands. *(Superseded 2026-12-30: the client
+  is SSE-only since v2.1.0 — polling was removed after in-game verification — so PPB went
+  straight to the SSE `position` event (mod v2.2.0) and the REST phase was never built.)*
 - **v1 fallback strategy (updated 2026-12-29):** all v2 work lives in this folder / the
   `Teleport-v2` repo; v1 remained the escape hatch through development. The user is now
   dropping v1 from the runtime (Mods folder) — the v1 repos remain the archive-level
@@ -200,12 +218,18 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
 Arrow (or dot + heading) showing where the player is and which way they face, drawn on
 the current scene map.
 
-- [ ] **Server: expose player state.** Position (`transform.position` — already read at
-  Teleport.cs:275) and facing (yaw in degrees from `transform.rotation`), plus the scene
-  name. Phase 1: `GET /position` REST endpoint (client polls ~1 Hz while the map page is
-  open). Phase 2: push at 1–2 Hz over SSE when that lands (client change: event source
-  only). Prerequisite satisfied: the facing-preservation bug (Priority 1) is fixed in
-  v2.0.0, so the arrow won't snap on every teleport.
+- [x] **Server: expose player state.** *(done — v2.2.0, went straight to the SSE push:
+  the REST phase was skipped because the client is SSE-only since v2.1.0 — a polled
+  `/position` would have been dead on arrival. `BuildPositionObject()` reads
+  `GameManager.GetPlayerManagerComponent()` — the SAME object `TeleportPlayer` moves and
+  rotates, so blip and teleport can never disagree — on the evaluator's ~1 Hz tick: a
+  `position` event every tick (`{x,y,z,fx,fy,fz}` — the transform's FORWARD VECTOR, not a
+  yaw number: differential mapping needs no Euler-angle convention — or `null` when there
+  is no player, which doubles as "hide the blip" and as stream liveness) + `position`
+  inside `hello`. Per-tick success writes are NOT logged (1 Hz x clients would drown
+  latest.log); failures log and drop the client as usual. Prerequisite was satisfied: the
+  facing-preservation bug (Priority 1) is fixed in v2.0.0, so the arrow won't snap on
+  every teleport.)*
 - [ ] **Open question — map north alignment:** the arrow's on-map rotation depends on how
   each map image is oriented relative to world axes. Options: derive it from the
   per-region affine transforms (`affine/*_affine.json` in the client repo, cf.
