@@ -260,6 +260,16 @@ the current scene map.
   (B, later) a per-region trust flag/manifest in the data repo, set authoritatively when the
   separate spatially-accurate-map effort lands and affines are re-derived from it. Nothing
   to patch in the current affines; the future path is re-derivation from true maps.
+  **Validation follow-up (2026-12-30, client repo `affine-refit-validate.py`):** refit a fresh
+  LSQ affine from the stored positions and compare — hist==refit in 51/53 regions (the
+  authoring pipeline's final re-generation is consistent; the generator code is not the
+  culprit). Two stale affine files are fixable by refit (BlackrockSteamTunnelsASurvival
+  482→15 px, MiningRegion 432→21 px — maps metric, stored positions affine-consistent).
+  AirfieldRegion: map is metric (world-coordinate rulers in the margins) and stored svgY is
+  perfect everywhere while stored svgX scatters 100–900 px ⇒ horizontal placements are the
+  broken party, ruler-repairable. MountainPassRegion: hand-drawn map (Krueger/Robski v1.33)
+  with artistic distortion + four inset-duplicated cave POIs ⇒ genuinely not affine-consistent.
+  Full write-up: client repo `affine-quality-scan.md`, validation section.
 - [ ] **Client: render the blip** (tracked in the client task list): map live game coords
   → SVG via the same affine pipeline as POIs, draw + rotate the arrow, keep it across
   scene reloads, optionally clamp to the map edge when the player is outside the current
