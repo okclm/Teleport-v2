@@ -232,6 +232,34 @@ the current scene map.
   deferred CHtoPV↔AuroraMine oscillation would visibly flip the arrow); hide the blip
   gracefully when the affine fetch 404s; the data origin follows the client's P4
   hardcoded-URL item (the affine JSONs currently load from the v1 repo's raw URLs).
+  **Affine data quality (recorded 2026-12-30 — user knowledge + measured scan):** the
+  affine files are NOT uniformly trustworthy for PPB. Provenance (user): empty SVG per
+  region → hand-place known-good POI markers → C# program fits the affine → predict the
+  remaining POIs → manual visual nudge → (sometimes) re-fit. Gotcha: some source maps are
+  not spatially true at all — "a list of POIs positioned to suggest where they might be" —
+  and for those the affine suggestions were IGNORED and every POI hand-placed; the affine
+  file was still generated but is a vestigial artifact with no predictive power. Measured
+  (client repo `affine-quality-scan.md`, re-runnable via `affine-quality-scan.py`):
+  residual of affine-predicted vs stored (hand-placed truth) positions splits the 53
+  affine files cleanly — 11 UNTRUSTED (mean ≥ 100 px: MountainPassRegion 766, AirfieldRegion
+  628, MountainCaveB 536, Dam 517, BlackrockSteamTunnelsASurvival 482, MiningRegion 432,
+  MiningRegionMine 383, HubCave 289, MineTransitionZone 270, MineTransitionZone_AuroraMine
+  123, BlackrockMineA 106), 3 SUSPECT (50–99 px), 39 OK (< 50 px; open regions cluster
+  ~15–36). HubCave's map is a community schematic tunnel diagram whose own legend admits
+  "only a simplified outline … distances and directions … rough estimation" — an affine
+  over it cannot place a live player. Two structural notes: (1) multi-level caves break the
+  (x,z)-only affine even with a good map — HubCave's rope-climb bottom/top share world x,z
+  but sit ~1600 px apart on the map (vertical structure the projection cannot express; the
+  `layerOffset` fields, non-zero in only MiningRegion + LongTransitionCave, hint the format
+  anticipated layers); (2) differential mapping does NOT rescue untrusted regions — both
+  probe points map through the same broken affine, so the arrow direction is wrong too.
+  **PPB guard options:** (A, recommended for now) runtime self-check — PPB already fetches
+  the affine + the region's POI json; compute the same residual stats client-side and gate
+  the blip (off, or on-with-warning badge) when mean residual exceeds a threshold (~100 px);
+  zero data changes, catches every root cause (bad map, vestigial affine, layer confusion).
+  (B, later) a per-region trust flag/manifest in the data repo, set authoritatively when the
+  separate spatially-accurate-map effort lands and affines are re-derived from it. Nothing
+  to patch in the current affines; the future path is re-derivation from true maps.
 - [ ] **Client: render the blip** (tracked in the client task list): map live game coords
   → SVG via the same affine pipeline as POIs, draw + rotate the arrow, keep it across
   scene reloads, optionally clamp to the map edge when the player is outside the current
