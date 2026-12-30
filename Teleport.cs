@@ -66,6 +66,7 @@ namespace TeleportV2
         private string? _evalLastDifficulty = null;
         private string? _evalLastConfigJson = null;
         private DateTime _evalLastKeepalive = DateTime.MinValue;
+        private string? _loggedExperienceMode = null;     // v2.2.1: log the experience mode only on change
         private DateTime _lastSseEvalUtc = DateTime.MinValue;   // OnUpdate throttle (wall-clock)
 
         public override void OnInitializeMelon()
@@ -637,7 +638,15 @@ namespace TeleportV2
                     _ => "easy",     //"Unknown Mode"
                 };
 
-                LogMessage($"Experience mode category: {experienceModeCategory}");
+                // v2.2.1: log only on CHANGE. This method runs on every SSE evaluator tick
+                // (~1 Hz while a client is connected) and the unconditional log drowned
+                // latest.log in the 2026-12-30 in-game test (303 of 583 lines were this).
+                // The mode still rides the hello/scene payloads; a change is worth one line.
+                if (experienceModeCategory != _loggedExperienceMode)
+                {
+                    _loggedExperienceMode = experienceModeCategory;
+                    LogMessage($"Experience mode category: {experienceModeCategory}");
+                }
                 return experienceModeCategory;
             }
             catch (System.Exception ex)

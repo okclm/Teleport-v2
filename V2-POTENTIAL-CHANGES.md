@@ -38,7 +38,11 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
   (`playerManager` → `fpsPlayer`) and its null-case log message corrected (it named
   GetPlayerManagerComponent while calling GetVpFPSPlayer). Teleport LANDING was never
   affected (target coords come from the client; `TeleportPlayer` moves the rig internally).
-  Debug build SHA256 `ebd6f8a3…`, deployed; in-game re-test: pending.
+  Also (4): the per-tick `Experience mode category` log — which the user flagged as spam
+  (303 of 583 latest.log lines in the test session) — now fires only on change; the mode
+  still rides the hello/scene payloads. Debug build SHA256
+  `5a5e02cea9303664a452004ed003ec2b32dbff83463160c17e8aa0fe92af745c`, deployed;
+  in-game re-test: pending.
 - **v2.2.0** — Player position blip feed (PPB, user-requested; the client side is
   client v2.2.0). The SSE evaluator now pushes a `position` event every tick (~1 Hz):
   {x,y,z,fx,fy,fz} — the player's position + the player transform's FORWARD VECTOR (not
