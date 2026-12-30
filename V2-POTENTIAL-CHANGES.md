@@ -20,6 +20,25 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
 
 ## Changelog
 
+- **v2.2.1** — Player-state read fix (found by the user's first in-game PPB test,
+  2026-12-30: blip drew once, then froze at a wrong spot — position AND facing never
+  updated). Root cause: `BuildPositionObject()` read
+  `GameManager.GetPlayerManagerComponent().transform` — **the wrong object**. In TLD the
+  `PlayerManager` transform is NOT the moving transform; the rig that walks/turns is
+  `vp_FPSPlayer` (it carries the FPSCamera + CharacterController). Every working position
+  consumer in the ecosystem reads `GetVpFPSPlayer()`: this mod's own MineTransitionZone
+  section detection (which always did — its local was misleadingly named `playerManager`),
+  and the MotionTracker / Telemetry mods (verified by decompiling them with ilspycmd).
+  The frozen read also meant the v2.0.0 teleport "facing preservation" had been preserving
+  a frozen rotation since day one (it never threw — latest.log had no "Could not read
+  player rotation" — it just returned a constant). Fixes: (1) `BuildPositionObject()` now
+  reads `GetVpFPSPlayer().transform.position/.forward`; (2) the teleport facing read now
+  uses `GetVpFPSPlayer().transform.forward` flattened to yaw (`LookRotation`) — a pitched
+  camera can never tilt the landed player; (3) the MTZ detection local renamed
+  (`playerManager` → `fpsPlayer`) and its null-case log message corrected (it named
+  GetPlayerManagerComponent while calling GetVpFPSPlayer). Teleport LANDING was never
+  affected (target coords come from the client; `TeleportPlayer` moves the rig internally).
+  Debug build SHA256 `ebd6f8a3…`, deployed; in-game re-test: pending.
 - **v2.2.0** — Player position blip feed (PPB, user-requested; the client side is
   client v2.2.0). The SSE evaluator now pushes a `position` event every tick (~1 Hz):
   {x,y,z,fx,fy,fz} — the player's position + the player transform's FORWARD VECTOR (not
@@ -27,9 +46,10 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
   convention is needed on the wire) — or `null` when there is no player (main menu /
   loading / read failure), which doubles as an explicit "hide the blip" and as stream
   liveness. `hello` carries `position` too (reconnects resync the blip free). Reads
-  `GameManager.GetPlayerManagerComponent()` — the SAME object `TeleportPlayer` moves and
-  rotates, so blip and teleport can never disagree — on the main-thread tick, only while
-  a client is connected. Per-tick success writes are NOT logged (1 Hz x clients would
+  `GameManager.GetPlayerManagerComponent()` — ~~the SAME object `TeleportPlayer` moves and
+  rotates, so blip and teleport can never disagree~~ **(v2.2.1: wrong object — the blip
+  froze in-game; the moving transform is `GetVpFPSPlayer().transform`, fixed there)** —
+  on the main-thread tick, only while a client is connected. Per-tick success writes are NOT logged (1 Hz x clients would
   drown latest.log); failures log and drop the client as before; keepalives remain a
   fallback. The staged "REST /position first" plan was skipped (the client is SSE-only
   since v2.1.0). Version strings bumped (`AssemblyInfo` 2.2.0, `MOD_VERSION_NUMBER`).
@@ -121,15 +141,19 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
 
 ## Priority 1 — Bugs that affect behaviour
 
-- [x] **Teleport snaps the player's facing to identity** *(done — teleport now reads
-  `playerManager.transform.rotation` inside a try/catch; if the read throws (the old
-  code's "crashes in IL2CPP sometimes" fear), it falls back to identity — the old
-  behaviour — instead of failing the teleport. The orphaned "Old (crashes...)" comment
-  was removed. After testing, check the MelonLoader log for "Could not read player
-  rotation" — if it never appears, the read is safe; if it does, we know exactly what
-  to avoid.)* Baseline: `currentRotation = Quaternion.identity` was passed to
-  `TeleportPlayer`, so every teleport reset where the player faces — despite the README
-  promising "preserving player rotation value".
+- [x] **Teleport snaps the player's facing to identity** *(done — teleport now reads the
+  player rotation inside a try/catch; if the read throws (the old code's "crashes in
+  IL2CPP sometimes" fear), it falls back to identity — the old behaviour — instead of
+  failing the teleport. The orphaned "Old (crashes...)" comment was removed.
+  **v2.2.1 correction:** the v2.0.0 read was `playerManager.transform.rotation` — the
+  WRONG object (see the v2.2.1 changelog: `PlayerManager.transform` is not the moving
+  transform), so facing "preservation" silently preserved a frozen rotation. Now reads
+  `GetVpFPSPlayer().transform.forward`, flattened to yaw (`LookRotation`) so a pitched
+  camera can never tilt the landed player. The "Could not read player rotation" log check
+  from the v2.0.0 test: it never appeared in latest.log — the frozen read never threw;
+  it just returned a constant.)* Baseline: `currentRotation = Quaternion.identity` was
+  passed to `TeleportPlayer`, so every teleport reset where the player faces — despite the
+  README promising "preserving player rotation value".
 - [x] **Startup race: listener can bind the wrong port** *(done — `Settings.OnLoad()`
   now runs **before** `Task.Run(StartListener)`, inside a try/catch: if settings fail
   to load, the listener still starts on the defaults (8080, teleport off) instead of
@@ -221,15 +245,19 @@ the current scene map.
 - [x] **Server: expose player state.** *(done — v2.2.0, went straight to the SSE push:
   the REST phase was skipped because the client is SSE-only since v2.1.0 — a polled
   `/position` would have been dead on arrival. `BuildPositionObject()` reads
-  `GameManager.GetPlayerManagerComponent()` — the SAME object `TeleportPlayer` moves and
-  rotates, so blip and teleport can never disagree — on the evaluator's ~1 Hz tick: a
+  `GameManager.GetVpFPSPlayer()` (**v2.2.1 correction:** v2.2.0 read
+  `GetPlayerManagerComponent()` — the wrong object; `PlayerManager.transform` is NOT the
+  moving transform, the 2026-12-30 in-game test showed a frozen blip. `vp_FPSPlayer` is
+  the rig that walks/turns — it carries the FPSCamera + CharacterController — and is the
+  source every working position consumer uses: this mod's own MineTransitionZone
+  detection, plus the MotionTracker and Telemetry mods. TeleportPlayer — a PlayerManager
+  method — moves that rig internally, so teleport landing was never affected) — on the
+  evaluator's ~1 Hz tick: a
   `position` event every tick (`{x,y,z,fx,fy,fz}` — the transform's FORWARD VECTOR, not a
   yaw number: differential mapping needs no Euler-angle convention — or `null` when there
   is no player, which doubles as "hide the blip" and as stream liveness) + `position`
   inside `hello`. Per-tick success writes are NOT logged (1 Hz x clients would drown
-  latest.log); failures log and drop the client as usual. Prerequisite was satisfied: the
-  facing-preservation bug (Priority 1) is fixed in v2.0.0, so the arrow won't snap on
-  every teleport.)*
+  latest.log); failures log and drop the client as usual.)*
 - [ ] **Open question — map north alignment:** the arrow's on-map rotation depends on how
   each map image is oriented relative to world axes. Options: derive it from the
   per-region affine transforms (`affine/*_affine.json` in the client repo, cf.

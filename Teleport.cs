@@ -23,9 +23,9 @@ namespace TeleportV2
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 2.2.0 - 12/30/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.1 - 12/30/2026 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 2.2.0 - 12/30/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.1 - 12/30/2026";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -414,13 +414,28 @@ namespace TeleportV2
 
                 // v2: preserve the player's facing (the README promises rotation preservation;
                 // v1 passed Quaternion.identity, snapping the player to a fixed heading).
+                // v2.2.1: read the facing from the MOVING rig (GetVpFPSPlayer), not from
+                // playerManager.transform - the 2026-12-30 PPB in-game test proved
+                // PlayerManager.transform is NOT the moving object (the blip froze at a
+                // constant position/facing), so this read has been preserving a frozen
+                // rotation since v2.0.0. Flatten to yaw (horizontal forward -> LookRotation)
+                // so a pitched camera can never tilt the landed player.
                 // Read defensively: if anything throws (IL2CPP interop hiccup, destroyed
                 // transform), fall back to identity - the old behaviour - rather than failing
                 // the whole teleport.
                 Quaternion currentRotation = Quaternion.identity;
                 try
                 {
-                    currentRotation = playerManager.transform.rotation;
+                    var fpsPlayer = GameManager.GetVpFPSPlayer();
+                    if (fpsPlayer != null)
+                    {
+                        Vector3 fwd = fpsPlayer.transform.forward;
+                        fwd.y = 0f;
+                        if (fwd.sqrMagnitude > 1e-8f)
+                        {
+                            currentRotation = Quaternion.LookRotation(fwd);
+                        }
+                    }
                 }
                 catch (Exception rotEx)
                 {
@@ -470,10 +485,12 @@ namespace TeleportV2
                 LogMessage("MineTransitionZone (Cinder Hills Mine) scene seen.");
 
                 // Let's see which "entrance" we are using to enter the mine
-                var playerManager = GameManager.GetVpFPSPlayer();
-                if (playerManager != null)
+                // (v2.2.1: local renamed - it was called `playerManager` but GetVpFPSPlayer()
+                // has always been the right source: vp_FPSPlayer is the MOVING rig.)
+                var fpsPlayer = GameManager.GetVpFPSPlayer();
+                if (fpsPlayer != null)
                 {
-                    Vector3 playerPos = playerManager.gameObject.transform.position;
+                    Vector3 playerPos = fpsPlayer.gameObject.transform.position;
                     LogMessage($"Player position in MineTransitionZone: ({playerPos.x:F2}, {playerPos.y:F2}, {playerPos.z:F2})");
 
                     // ToDo: We have a bug where if we are in the Southern most portion of the Aurora Mine section of the MineTransitionZone, we are closer to the
@@ -531,7 +548,7 @@ namespace TeleportV2
                 }
                 else
                 {
-                    LogMessage("Unable to determine player position.  GameManager.GetPlayerManagerComponent() not available on MineTransitionZone initialization.");
+                    LogMessage("Unable to determine player position.  GameManager.GetVpFPSPlayer() not available on MineTransitionZone initialization.");
                     currentScene = "MineTransitionZone";
                 }
             }   // End of special handling for MineTransitionZone scene
@@ -759,8 +776,14 @@ namespace TeleportV2
         // when there is no player (main menu, loading) or the read fails - the `position`
         // event then carries `null` and clients hide their blip.
         //
-        // The object is the SAME one TeleportPlayer moves and rotates (GetPlayerManagerComponent
-        // - see PerformTeleportCoroutine), so the blip and the teleport can never disagree.
+        // v2.2.1 CRITICAL FIX: the source is GetVpFPSPlayer(), NOT GetPlayerManagerComponent().
+        // 2026-12-30 in-game test: the blip drew once and never moved - frozen position AND
+        // frozen facing - because PlayerManager.transform is NOT the moving object. The rig
+        // that walks/turns is vp_FPSPlayer (it carries the FPSCamera + CharacterController);
+        // every other position source agrees: the MineTransitionZone section detection below
+        // (GetEffectiveSceneName) and the MotionTracker / Telemetry mods all read
+        // GetVpFPSPlayer().transform.position. TeleportPlayer (a PlayerManager method) moves
+        // that rig internally - teleport landing was always correct; only this read was wrong.
         // Facing is the transform's forward vector, NOT a yaw number: clients place the blip
         // by differential mapping (they map P and P + eps*facing through the scene's affine
         // and read the rotation off the pixel delta), which needs no Euler-angle convention
@@ -770,13 +793,13 @@ namespace TeleportV2
         {
             try
             {
-                var playerManager = GameManager.GetPlayerManagerComponent();
-                if (playerManager == null)
+                var fpsPlayer = GameManager.GetVpFPSPlayer();
+                if (fpsPlayer == null)
                 {
                     return null;
                 }
-                Vector3 pos = playerManager.transform.position;
-                Vector3 fwd = playerManager.transform.forward;
+                Vector3 pos = fpsPlayer.transform.position;
+                Vector3 fwd = fpsPlayer.transform.forward;
                 return new
                 {
                     x = pos.x,
