@@ -404,5 +404,9 @@ the current scene map.
 - Server actual-port reporting ↔ client v2.0.4 port-following (makes it strictly safe).
 - SSE ↔ client Future item "Replace polling with WebSockets (or SSE)".
 - Position blip ↔ client "New feature — player position blip" section.
-- Client P4 "data URLs hardcoded to `okclm/TLD-Map-Client/master`": when the client v2
-  data origin moves to `TLD-Map-Client-v2`, region/POI JSON edits land there, not v1.
+- ~~Client P4 "data URLs hardcoded to `okclm/TLD-Map-Client/master`"~~ — **DONE in
+  client v2.2.3 (2026-12-31):** all runtime data URLs (regions DB, POIs, zoom-trans;
+  affine was already v2) now point at `TLD-Map-Client-v2/master` per the user's
+  principle "v1 is frozen, v2 is the new world". Region/POI JSON edits land in the v2
+  repo from now on; v1 is reference-only. The client's ppb driver P0 enforces it
+  (data-origin guard: all four URL constants must contain `TLD-Map-Client-v2/master`).
