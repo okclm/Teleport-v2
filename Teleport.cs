@@ -23,9 +23,9 @@ namespace TeleportV2
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 2.2.1 - 12/30/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.2 - 12/31/2026 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 2.2.1 - 12/30/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.2 - 12/31/2026";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -45,7 +45,7 @@ namespace TeleportV2
         // ==================== SSE (Server-Sent Events) ====================
         // v2.1: GET /events streams scene/config changes to connected clients (browser
         // EventSource), removing the "wait for the next poll" latency. v2.2.0 adds the
-        // `position` event (player blip feed, ~1 Hz) + position inside `hello`. HTTP threads
+        // `position` event (player blip feed, ~5 Hz) + position inside `hello`. HTTP threads
         // only REGISTER connections (marking them for a hello); the main-thread evaluator
         // (EvaluateSseState, driven from OnUpdate) is the single writer for all streams. All stream access
         // is serialized by _sseLock; a failed write means the client is gone and gets dropped.
@@ -67,6 +67,7 @@ namespace TeleportV2
         private string? _evalLastConfigJson = null;
         private DateTime _evalLastKeepalive = DateTime.MinValue;
         private string? _loggedExperienceMode = null;     // v2.2.1: log the experience mode only on change
+        private string? _lastSeenRawScene = null;         // v2.2.2: gate the MTZ per-call diagnostics on scene entry
         private DateTime _lastSseEvalUtc = DateTime.MinValue;   // OnUpdate throttle (wall-clock)
 
         public override void OnInitializeMelon()
@@ -99,14 +100,19 @@ namespace TeleportV2
         }
 
         // v2.1.1: driver for the SSE state evaluator. MelonLoader calls OnUpdate on the main
-        // thread every frame (regardless of Time.timeScale); we throttle to ~1 Hz using
-        // WALL-CLOCK time. The evaluator used to be a coroutine yielding WaitForSeconds, which
+        // thread every frame (regardless of Time.timeScale); we throttle using WALL-CLOCK
+        // time. The evaluator used to be a coroutine yielding WaitForSeconds, which
         // uses SCALED game time and froze whenever Time.timeScale == 0 (paused menus) - it
         // silently stopped sending hello/events with no error logged (2026-12-29 in-game test).
+        // v2.2.2: throttle raised ~1 Hz -> ~5 Hz (0.2 s). The 2026-12-30 in-game PPB test
+        // showed the blip visibly lagging/jerking at 1 Hz (one step per second, up to 1 s
+        // stale). Every evaluator read is a cheap main-thread property read, the per-tick
+        // position write is unlogged, and scene/config events stay change-driven, so the
+        // higher rate costs nothing meaningful.
         public override void OnUpdate()
         {
             DateTime now = DateTime.UtcNow;
-            if ((now - _lastSseEvalUtc).TotalSeconds < 1.0)
+            if ((now - _lastSseEvalUtc).TotalSeconds < 0.2)
             {
                 return;
             }
@@ -478,12 +484,18 @@ namespace TeleportV2
                 return null;
             }
 
+            // v2.2.2: the MineTransitionZone diagnostics below log per CALL, and the
+            // evaluator now ticks ~5 Hz - log them only when the raw scene changes
+            // (entering/leaving), so a stay in the mine doesn't drown latest.log.
+            bool logSceneEntry = currentScene != _lastSeenRawScene;
+            _lastSeenRawScene = currentScene;
+
             // We have some special handling for the MineTransitionZone scene, which contains two distinct sections that we want
             // to be able to identify separately.
             if (currentScene == "MineTransitionZone")
             {
                 // You can add code here to run when the MineTransitionZone scene is active
-                LogMessage("MineTransitionZone (Cinder Hills Mine) scene seen.");
+                if (logSceneEntry) LogMessage("MineTransitionZone (Cinder Hills Mine) scene seen.");
 
                 // Let's see which "entrance" we are using to enter the mine
                 // (v2.2.1: local renamed - it was called `playerManager` but GetVpFPSPlayer()
@@ -492,7 +504,7 @@ namespace TeleportV2
                 if (fpsPlayer != null)
                 {
                     Vector3 playerPos = fpsPlayer.gameObject.transform.position;
-                    LogMessage($"Player position in MineTransitionZone: ({playerPos.x:F2}, {playerPos.y:F2}, {playerPos.z:F2})");
+                    if (logSceneEntry) LogMessage($"Player position in MineTransitionZone: ({playerPos.x:F2}, {playerPos.y:F2}, {playerPos.z:F2})");
 
                     // ToDo: We have a bug where if we are in the Southern most portion of the Aurora Mine section of the MineTransitionZone, we are closer to the
                     // CH-PV transition cave entrance than the Aurora Mine entrance, so we are incorrectly identifying that we are in the CH-PV transition cave section.
@@ -534,7 +546,7 @@ namespace TeleportV2
                     // Whichever distance is smaller indicates which entrance we are closest to and
                     // therefore which section of the MineTransitionZone we are in.
 
-                    LogMessage($"Distance to CH-PV transition cave: {distanceTransitionCHtoPV:F2}, distance to Aurora Mine entrance: {distanceAuroraMine:F2}");
+                    if (logSceneEntry) LogMessage($"Distance to CH-PV transition cave: {distanceTransitionCHtoPV:F2}, distance to Aurora Mine entrance: {distanceAuroraMine:F2}");
                     //if (distanceTransitionCHtoPV < distanceAuroraMine)
                     //{
                     //    // We are in the CH-PV transition cave section
@@ -716,7 +728,7 @@ namespace TeleportV2
 
         // Write one SSE event (`event: name` + `data: json` + blank line). Caller must hold
         // _sseLock. Returns false if the write failed - the client is gone and gets dropped.
-        // logSuccess: v2.2.0 - the 1 Hz `position` event passes false; per-tick success logs
+        // logSuccess: v2.2.0 - the per-tick `position` event passes false; success logs
         // would drown latest.log (failures always log, and a failure drops the client as usual).
         private bool TryWriteSseEvent(SseClient client, string eventName, string json, bool logSuccess = true)
         {
@@ -781,7 +793,7 @@ namespace TeleportV2
         }
 
         // v2.2.0: live player state for the position blip (PPB). Read on the main thread
-        // from the evaluator's ~1 Hz tick, only while a client is connected. Returns null
+        // from the evaluator's ~5 Hz tick, only while a client is connected. Returns null
         // when there is no player (main menu, loading) or the read fails - the `position`
         // event then carries `null` and clients hide their blip.
         //
@@ -921,8 +933,8 @@ namespace TeleportV2
                     {
                         if (alive && sceneChanged) { alive = TryWriteSseEvent(client, "scene", sceneJson); sent = alive; }
                         if (alive && configChanged) { alive = TryWriteSseEvent(client, "config", configJson); sent = true; }
-                        // v2.2.0: position rides EVERY tick (~1 Hz). Success is not logged
-                        // (1 Hz x clients would drown latest.log); a failed write drops the
+                        // v2.2.0: position rides EVERY tick (~5 Hz since v2.2.2). Success is not logged
+                        // (5 Hz x clients would drown latest.log); a failed write drops the
                         // client exactly like any other event. With this, the keepalive
                         // below is a pure fallback - it only fires if position was not sent.
                         if (alive) { alive = TryWriteSseEvent(client, "position", positionJson, logSuccess: false); sent = alive; }

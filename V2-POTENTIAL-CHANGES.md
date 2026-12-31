@@ -20,6 +20,19 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
 
 ## Changelog
 
+- **v2.2.2** — PPB smoothness + log hygiene (user's in-game test, 2026-12-31: "The PPB
+  moves. Magic!" — but with "obvious lag / jerkiness"). The evaluator tick is raised
+  ~1 Hz → ~5 Hz (0.2 s): at 1 Hz the blip took one step per second and could be a full
+  second stale. Every evaluator read is a cheap main-thread property read and the per-tick
+  position write is unlogged, so the rate costs nothing meaningful; scene/config events
+  stay change-driven and keepalives remain the fallback. To keep latest.log clean at 5 Hz,
+  the MineTransitionZone per-call diagnostics ("scene seen" / player position / distances)
+  now log only when the raw scene changes (entering/leaving) — at 5 Hz they would otherwise
+  fire ~15 lines/second while in the mine. The mock mirrors the new cadence
+  (default `--interval 0.2`). Debug build SHA256
+  `d883752fd99f193fb207b6e754e3901df80f1489cc9b28a369fe4a61ba121524`, **staged** in the
+  Mods folder as `TeleportV2-2.2.2-staging.dll` — the live DLL swap waits for the game to
+  close (Windows locks the loaded DLL); in-game re-test: pending.
 - **v2.2.1** — Player-state read fix (found by the user's first in-game PPB test,
   2026-12-30: blip drew once, then froze at a wrong spot — position AND facing never
   updated). Root cause: `BuildPositionObject()` read
