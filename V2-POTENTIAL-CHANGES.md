@@ -410,3 +410,10 @@ the current scene map.
   principle "v1 is frozen, v2 is the new world". Region/POI JSON edits land in the v2
   repo from now on; v1 is reference-only. The client's ppb driver P0 enforces it
   (data-origin guard: all four URL constants must contain `TLD-Map-Client-v2/master`).
+- **Data pipeline modernization** (vision tracked in the client task list, 2026-12-31):
+  the proposed in-game piece is a small capture endpoint on Teleport v2 (e.g.
+  POST `/poi/mark` writing a staging file — the proven HTTP pattern, gated like
+  /teleport). Recommendation: extend Teleport v2 rather than a new mod (server
+  infra exists; a new mod means a new port/lifecycle/risk), and NO in-game UI —
+  the browser is the editor/UI (avoids IL2CPP UI risk entirely). Everything else in
+  the vision is client-side or tooling.
