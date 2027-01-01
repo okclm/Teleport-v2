@@ -23,9 +23,9 @@ namespace TeleportV2
         //public string MOD_VERSION_NUMBER = "Version 1.0 - 03/30/2026";      // The version # of the mod.
 
 #if DEBUG
-        public const string MOD_VERSION_NUMBER = "Version 2.2.2 - 12/31/2026 (DEBUG)";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.3 - 01/01/2027 (DEBUG)";      // The version # of the mod.
 #else
-        public const string MOD_VERSION_NUMBER = "Version 2.2.2 - 12/31/2026";      // The version # of the mod.
+        public const string MOD_VERSION_NUMBER = "Version 2.2.3 - 01/01/2027";      // The version # of the mod.
 #endif
 
         public static void LogMessage(string message, [CallerLineNumber] int lineNumber = 0, [CallerMemberName] string? caller = null)
@@ -68,6 +68,9 @@ namespace TeleportV2
         private DateTime _evalLastKeepalive = DateTime.MinValue;
         private string? _loggedExperienceMode = null;     // v2.2.1: log the experience mode only on change
         private string? _lastSeenRawScene = null;         // v2.2.2: gate the MTZ per-call diagnostics on scene entry
+        private string? _lastLoggedMineSection = null;    // v2.2.3: log the MTZ section only when it CHANGES, not per call
+        private string? _ssePendingSection = null;        // v2.2.3: MTZ section awaiting stability (stale-position debounce)
+        private int _ssePendingSectionTicks = 0;          // v2.2.3: consecutive ticks the pending section has been seen
         private DateTime _lastSseEvalUtc = DateTime.MinValue;   // OnUpdate throttle (wall-clock)
 
         public override void OnInitializeMelon()
@@ -490,6 +493,14 @@ namespace TeleportV2
             bool logSceneEntry = currentScene != _lastSeenRawScene;
             _lastSeenRawScene = currentScene;
 
+            // v2.2.3: reset the mine-section log gate whenever we are NOT in the mine, so
+            // re-entering the mine logs the section again (the gate only suppresses repeats
+            // within one stay).
+            if (currentScene != "MineTransitionZone")
+            {
+                _lastLoggedMineSection = null;
+            }
+
             // We have some special handling for the MineTransitionZone scene, which contains two distinct sections that we want
             // to be able to identify separately.
             if (currentScene == "MineTransitionZone")
@@ -517,15 +528,17 @@ namespace TeleportV2
                     // and if it is less than 80, you are in the CH-PV transition cave section.
                     // This isn't perfect but it might be good enough to fix the bug where the Southern most portion of the Aurora Mine section is incorrectly identified as being in the CH-PV transition cave section.
 
-                    if (playerPos.z > 80)
+                    // v2.2.3: log the section only when it CHANGES, not on every call. This method
+                    // runs on the evaluator's ~5 Hz tick AND on every /scene poll; logging
+                    // unconditionally produced 300+ identical lines per mine visit (field-observed
+                    // 2027-01-01: 317 CH->PV + 6 AuroraMine lines in one session).
+                    currentScene = playerPos.z > 80 ? "MineTransitionZone_AuroraMine" : "MineTransitionZone_CHtoPV";
+                    if (currentScene != _lastLoggedMineSection)
                     {
-                        LogMessage("Player is in MineTransitionZone Abandoned Aurora Mine section (identified by Z coordinate).");
-                        currentScene = "MineTransitionZone_AuroraMine";
-                    }
-                    else
-                    {
-                        LogMessage("Player is in MineTransitionZone Cinder Hills CH->PV section (identified by Z coordinate).");
-                        currentScene = "MineTransitionZone_CHtoPV";
+                        _lastLoggedMineSection = currentScene;
+                        LogMessage(currentScene == "MineTransitionZone_AuroraMine"
+                            ? "Player is in MineTransitionZone Abandoned Aurora Mine section (identified by Z coordinate)."
+                            : "Player is in MineTransitionZone Cinder Hills CH->PV section (identified by Z coordinate).");
                     }
 
                     // distanceTransitionCHtoPV is the closest distance to either entrance in the CH-PV transition cave
@@ -899,6 +912,47 @@ namespace TeleportV2
                 {
                     LogMessage("SSE evaluator: scene read failed: " + ex.Message);
                 }
+
+                // v2.2.3: stale-position debounce for MineTransitionZone sections. Right after a
+                // cave transition the FPS rig can still report the PRE-transition position for an
+                // evaluator tick or two (field-observed 2027-01-01: z=1341 from CoastalRegion read
+                // while inside the mine -> misclassified as AuroraMine and broadcast to every
+                // client; the correct classification ~200 ms later was dropped by the client's
+                // in-flight load guard, pinning the wrong map until the next scene change). Hold
+                // any MineTransitionZone_* section change until it has been seen on 3 consecutive
+                // ticks (~600 ms at the 5 Hz rate) before treating it as "the" scene; a stale
+                // one-tick read never reaches clients. While held, sceneName stays null: no scene
+                // event, no baseline update, and PendingHello clients stay pending - exactly the
+                // null-scene path below. A legitimate section switch (walking between the mine's
+                // two sections) is delayed by ~400 ms, which is imperceptible.
+                if (sceneName != null && sceneName.StartsWith("MineTransitionZone_", StringComparison.Ordinal))
+                {
+                    if (sceneName == _ssePendingSection)
+                    {
+                        _ssePendingSectionTicks++;
+                    }
+                    else
+                    {
+                        _ssePendingSection = sceneName;
+                        _ssePendingSectionTicks = 1;
+                    }
+
+                    if (_ssePendingSectionTicks < 3)
+                    {
+                        sceneName = null;   // hold: not yet stable
+                    }
+                    else
+                    {
+                        _ssePendingSection = null;
+                        _ssePendingSectionTicks = 0;
+                    }
+                }
+                else
+                {
+                    _ssePendingSection = null;
+                    _ssePendingSectionTicks = 0;
+                }
+
                 string difficulty = GetCurrentExperienceMode();   // Has its own try/catch ("Error" fallback).
                 string configJson = BuildConfigJson();
 

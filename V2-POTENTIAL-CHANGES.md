@@ -20,6 +20,27 @@ re-copying `Teleport.dll` remains the escape hatch if ever needed.
 
 ## Changelog
 
+- **v2.2.3** — Two fixes from the 2027-01-01 in-game field report (the MineTransitionZone
+  wrong-map incident; full timeline in the client repo's V2-POTENTIAL-CHANGES.md v2.2.4).
+  (1) **Stale-position debounce:** on the first evaluator tick after a cave transition into
+  MineTransitionZone the FPS rig can still report the PRE-transition position (observed:
+  z=1341.58 from the CoastalRegion landing, read while inside the mine) — the z-based
+  section classifier (z>80 → AuroraMine) then broadcast the WRONG section to every client;
+  the correct classification followed ~205 ms later, but clients mid-load dropped it
+  (their in-flight guard — fixed client-side in v2.2.4). The evaluator now holds any
+  MineTransitionZone_* section change until it has been seen on 3 consecutive ticks
+  (~600 ms at the 5 Hz rate) before treating it as "the" scene; while held, sceneName
+  stays null (no scene event, no baseline update, PendingHello clients stay pending). A
+  stale one-tick read can never reach clients; a legitimate section switch (walking
+  between the mine's two sections) is delayed ~400 ms — imperceptible. (2) **Classification
+  log spam:** the two "Player is in MineTransitionZone … section (identified by Z
+  coordinate)" lines logged unconditionally on EVERY GetEffectiveSceneName call — the
+  evaluator ticks ~5 Hz and /scene polls add more (one session produced 317 CH->PV + 6
+  AuroraMine lines). They now log only when the section CHANGES (the gate resets when
+  leaving the mine, so re-entry re-logs). Build: Debug, 0 new compiler warnings (the 8
+  CS86xx are pre-existing), version string "Version 2.2.3 - 01/01/2027 (DEBUG)", SHA256
+  fcbfc3c1c19536a884a0a26d7945bc887ccffe7781b5cc3b5fb529a6babe552a. DEPLOY: staged —
+  blocked while the game runs (the live Mods DLL is locked); swap on user's close.
 - **v2.2.2** — PPB smoothness + log hygiene (user's in-game test, 2026-12-31: "The PPB
   moves. Magic!" — but with "obvious lag / jerkiness"). The evaluator tick is raised
   ~1 Hz → ~5 Hz (0.2 s): at 1 Hz the blip took one step per second and could be a full
